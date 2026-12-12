@@ -1,58 +1,66 @@
-# Aroha genuine live dashboard — integration package
+<div align="center">
 
-This package adds a secure read API to the existing GitHub Pages Mini App. It does **not** replace the TBC bot database or the existing `/daily` scoring engine.
+# Aroha · आरोह
 
-## What it will show once connected
-- Real check-in activity from the existing `checkin_activities` collection.
-- Today’s activities and recent history.
-- The user’s active challenge, day, level and challenge progress.
-- Today’s points computed from the synced preset rules using the rule types in the exported `/daily` command.
+**Your personal growth workspace, inside Telegram.**
 
-## Architecture
-- GitHub Pages serves the frontend only.
-- A Cloudflare Worker provides the read API and stores user-filtered snapshots in Cloudflare KV.
-- The Worker validates Telegram Mini App `initData` with a server-side bot-token secret. The browser never receives the bot token or sync secret.
-- TBC posts only the current user’s activity/membership/challenge snapshot to `/sync` using a server-side shared secret.
-- TBC remains the source of truth. No client-supplied XP is saved.
+Track habits. Build consistency. Make space for what matters.
 
-## 1. Deploy the Worker (free tier)
-1. In Cloudflare dashboard, create a Worker named `aroha-dashboard-api`.
-2. Paste `cloudflare-worker.js` as the Worker code and deploy.
-3. Create a KV namespace named `AROHA_DATA`; bind it to the Worker under the variable name `AROHA_DATA`.
-4. In Worker Settings → Variables and Secrets, add these **secrets**:
-   - `BOT_TOKEN`: your Telegram bot token (secret, server-side only).
-   - `SYNC_SECRET`: a long random secret you create (at least 32 random characters).
-5. Add variable `ALLOWED_ORIGIN` = `https://balakdesii.github.io`.
-6. Copy the Worker URL, e.g. `https://aroha-dashboard-api.<your-subdomain>.workers.dev`.
-7. Open `https://YOUR-WORKER-URL/health`; it should return `{"ok":true,"service":"aroha-dashboard-api"}`.
+[**Open Aroha**](https://t.me/GrowthLogBot?startapp) · [Telegram bot](https://t.me/GrowthLogBot) · [Website](https://balakdesii.github.io/Aroha/)
 
-Do not paste either secret into `api-config.js`, GitHub Pages, or any public repository.
+</div>
 
-## 2. Configure the frontend
-Open `api-config.js`, replace `PASTE_YOUR_CLOUDFLARE_WORKER_URL_HERE` with the deployed Worker URL, then upload the updated app files to the root of the existing `balakdesii.github.io/Aroha` GitHub Pages repository. Keep the Worker file out of the public site only if you prefer; it contains no secrets, but it belongs in the Worker editor.
+---
 
-## 3. Add the TBC sync block
-Open `TBC_LIVE_SYNC_BLOCK.txt`. Replace the two placeholders. For the first import of existing data, add `AROHA_SYNC_COMMAND.py.txt` as a `/aroha_sync` command, replacing its placeholders too, and run `/aroha_sync` in Telegram once:
-- Worker URL
-- same `SYNC_SECRET` value configured in Cloudflare
+## Everything in one workspace
 
-Paste the block **after successful storage writes** in these places:
-1. In the `*` universal command’s existing `web_app_data` receiver, immediately after `Bot.saveData("checkin_activities", activities)` and after the duplicate-submission key is saved.
-2. In `/ci`, after a check-in activity has been saved to `checkin_activities`.
-3. In `*`, at the end of the `if update_type == "callback_query":` branch, so challenge create/join/leave actions refresh the snapshot. The callback branch already defines `user_id` as a string.
+| Area | What you can do |
+| --- | --- |
+| Today | Check in, track daily goals and review your routine. |
+| Plan | Schedule tasks and private reminders. |
+| Practice | Use a focus timer, chant counter and guided breathing. |
+| Analytics | Explore activity charts, dated history and challenge standings. |
+| Personal space | Write journal entries and manage your preferences. |
 
-If your `/ci` code uses a different local variable name than `user_id`, set `user_id = str(message.from_user.id)` immediately before the pasted block. Do not replace the existing scoring logic or other command code.
+Your activities stay connected to the Telegram bot. You can check in using the app or existing bot commands without maintaining two separate trackers.
 
-The sync block filters records to the current Telegram user before sending them. A sync failure is swallowed so the normal bot commands keep working.
+## Get started
 
-## 4. Publish and test
-1. Upload the updated frontend files to GitHub Pages.
-2. Open `/app` from inside Telegram (not a normal browser tab).
-3. The status should change to `Connected · Live data from your Aroha bot` after the Worker has a snapshot for that user.
-4. Add the included `AROHA_SYNC_COMMAND.py.txt` as a temporary `/aroha_sync` TBC command and run it once to seed your existing data. Keep the automatic sync blocks installed for future check-ins/challenge changes.
-5. Compare today’s points with `/daily`. If a custom rule type exists beyond `linear_floor`, `unit_threshold`, `threshold`, `boolean`, and `efficiency_bracket`, extend the Worker scorer to match it before relying on the dashboard score.
+1. [Open the Mini App](https://t.me/GrowthLogBot?startapp) in Telegram.
+2. Create a habit and set an optional goal.
+3. Use **Quick check-in** to log your progress.
 
-## Important limitations
-- I cannot deploy to your Cloudflare or GitHub accounts from this chat, and I have not claimed this is live until you deploy the Worker and paste the TBC sync blocks.
-- The supplied TBC PDF documents webhook generation and HTTP helpers but does not document a browser-readable JSON response contract for TBC webhooks. This package uses a separate Worker rather than assuming that undocumented behavior.
-- Snapshots refresh when the sync block runs. Install it in the listed write paths; otherwise the dashboard will be stale.
+**Add to Home Screen:** on supported Telegram clients, open Aroha, tap the three-dot menu at the top right and choose **Add to Home Screen**. Launch directly from your device next time.
+
+Prefer chat? Use `/settask`, `/todo`, `/checkin`, `/ci`, `/reminders` or `/app` in [@GrowthLogBot](https://t.me/GrowthLogBot).
+
+## Repository
+
+This repository contains the web frontend. The Telegram bot backend and its activity records are managed separately on Telebot Creator.
+
+| Path | Purpose |
+| --- | --- |
+| [`app/`](app/) | Production Mini App, served through GitHub Pages. |
+| [`lab/`](lab/) | Separate development workspace for testing changes before release. |
+| [`index.html`](index.html) | Public introduction and launch page. |
+
+The frontend uses HTML, CSS, JavaScript and lightweight SVG visualizations. Production access requires a verified Telegram session; opening a browser page alone does not grant access to personal records.
+
+### Development notes
+
+- Keep production and development assets separate.
+- Test changes in the development workspace before publishing to `app/`.
+- Preserve the production URL and authentication flow.
+- Never commit bot tokens, session credentials or personal user records.
+
+## Feedback
+
+Report frontend issues through [GitHub Issues](https://github.com/BalakDesii/Aroha/issues) or contact Aroha through Telegram. Do not include private activity records or authentication details in public reports.
+
+---
+
+<div align="center">
+
+Small steps, real progress. 🌱
+
+</div>
