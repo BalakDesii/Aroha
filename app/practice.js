@@ -160,7 +160,7 @@ async function loadHistory(date,force=false){
  if(!force&&histState.date===date&&(histState.data||histState.loading||histState.error))return;
  let state={date,data:null,loading:true,error:''};histState=state;
  try{let d=await rawApi('native_day',{day:dayNum(date)});if(!d.ok)throw Error(d.error||'Could not read date');state.data=d}
- catch(e){state.error=e.message==='date_outside_range'?'This date is outside the 90-day editing window.':'Could not load the checklist for this date.'}
+ catch(e){state.error=e.message==='date_outside_range'?'This date cannot be edited.':'Could not load the checklist for this date.'}
  finally{state.loading=false;if(histState===state&&tab==='plan'&&selectedDate===date)render()}
  return state.data;
 }
@@ -177,7 +177,7 @@ function historicalPanel(date){
  return '<div class="card stack"><div class="row"><h2>Daily check-ins</h2><small>'+ts.filter(t=>histRows(d,t).length).length+'/'+ts.length+' logged</small></div>'+(body||'<small>No tasks were available for this date.</small>')+'<small>Missed a check-in or need to correct something?</small><button class="primary" data-hist-act="open" type="button" '+(!ts.length?'disabled':'')+'>Edit this day</button></div>';
 }
 const planWithHistory=planView;
-planView=function(){let h=planWithHistory();if(planTab!=='agenda'||selectedDate>=today()||!nativeMode)return h;return h.replace(/<\/section>\s*$/,historicalPanel(selectedDate)+'</section>')};
+planView=function(){let h=planWithHistory();if(planTab!=='agenda'||selectedDate>=today()||!nativeMode)return h;return h.replace(btn('＋ Schedule','newPlan3','','primary small'),'').replace(/<\/section>\s*$/,historicalPanel(selectedDate)+'</section>')};
 const historyDialog=document.createElement('dialog');historyDialog.id='historicalSheet';historyDialog.className='ci-sheet';historyDialog.innerHTML='<div class="stack"><div class="ci-head"><div><p class="eyebrow">DAILY EDITOR</p><h2>Edit check-ins</h2></div><button type="button" data-hist-act="close" class="ghost" aria-label="Close editor">✕</button></div><div id="histBody"></div></div>';document.body.append(historyDialog);
 function histChanged(){if(!histDraft)return [];return histDraft.tasks.flatMap(t=>{let orig=histValue(histDraft,t),v=histDraft.values[t.id];if(v===undefined||JSON.stringify(v)===JSON.stringify(orig))return [];if(typeOf(t)==='amount')return [{task:t.id,amount:v}];return [{task:t.id,values:v}]})}
 function histControls(t){
