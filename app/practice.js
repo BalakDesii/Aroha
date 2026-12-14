@@ -142,5 +142,71 @@ function compactCI(){let b=drafts.batch;if(!b)return;let rows=rowsForBatch(),n=r
 let cards=selected.map(t=>{let v=valueAt(t),arr=Array.isArray(v),active=arr?v.length>0:Number(v)>0,g=taskGoal(t),prev=total(t.id,b.date),kind=taskKind(t),label=arr?esc(prevValue(t,b.date)):fmt(prev)+' '+esc(t.unit),controls;if(arr){let opts=typeOf(t)==='intensity'?['Light','Moderate','Intense']:typeOf(t)==='boolean'?['Done','Not done']:['Yes','No'];controls='<div class="ci-controls a-ci-choice">'+opts.map(x=>btn(x+(v.filter(k=>k===x).length?' · '+v.filter(k=>k===x).length:''),'ciChoice',t.id+'|'+x,v.includes(x)?'selected':'')).join('')+'</div>'+(active?'<div class="row a-ci-selected"><small>'+esc(v.join(' + '))+'</small>'+btn('Undo','ciUndo',t.id,'ghost small')+'</div>':'')}else controls='<div class="ci-controls a-ci-amount">'+btn('−','ciMinus',t.id,'small')+'<input class="ci-number" aria-label="'+esc(t.name)+' amount" type="number" min="0" max="100000" step="any" inputmode="decimal" data-ci-amount="'+esc(t.id)+'" value="'+esc(v)+'">'+btn('＋','ciPlus',t.id,'small')+'<small>'+esc(t.unit)+'</small></div><div class="p-ci-total a-ci-totals"><span>Before <b>'+fmt(prev)+'</b></span><span>Adding <b>+'+fmt(v)+'</b></span><span>After <b>'+fmt(prev+Number(v))+(g?'/'+fmt(g):'')+'</b></span></div>';return '<article id="ci-'+esc(t.id)+'" class="ci-card a-ci-card '+(active?'has-value':'')+'"><div class="row a-ci-title"><span class="d-taskicon d-kind-'+kind+'">'+visualIcon(kind)+'</span><div><h3>'+esc(t.name)+'</h3><small>Previous · '+label+'</small>'+(t.link_task?'<small>Also logs '+esc(s.tasks.find(x=>x.id===t.link_task)?.name||'linked task')+'</small>':'')+'</div>'+(active?'<span class="ci-added">'+esc(selectedValue(t,v))+'</span>':'')+'</div>'+controls+'</article>'}).join('');$('#ciBody').innerHTML=top+'<div class="ci-list">'+(cards||'<p class="empty">Add a task first.</p>')+'</div><div class="ci-footer"><div class="row"><small>'+n+' tasks · '+(n?'Draft saved':'Select tasks to continue')+'</small>'+btn('Discard','ciDiscard','','ghost small')+'</div>'+btn('Review & confirm','ciReview','','primary')+'</div>';let review=$('#ciBody [data-act="ciReview"]');if(review)review.disabled=!n;let list=$('#ciBody .ci-list');if(list)list.scrollTop=scroll}
 renderCI=function(){compactCI();translateDOM($('#ciSheet'))};
 
+
+/* Dated checklist and editor. Never swaps today's task list or drafts. */
+let histState={date:'',data:null,loading:false,error:''},histDraft=null,histSaving=false;
+const histRows=(d,t)=>d.logs.filter(l=>l.task===t.id);
+function histValue(d,t){
+ let ls=histRows(d,t);
+ if(typeOf(t)==='amount')return Number(ls.reduce((n,l)=>n+Number(l.amount||0),0).toFixed(6));
+ return ls.map(l=>String(l.value||(Number(l.amount)>0?'yes':'no')).toLowerCase());
+}
+function histLabel(d,t){
+ let ls=histRows(d,t);if(!ls.length)return 'Not logged';
+ let v=histValue(d,t);return Array.isArray(v)?v.map(x=>x.charAt(0).toUpperCase()+x.slice(1)).join(' · '):fmt(v)+' '+t.unit;
+}
+async function loadHistory(date,force=false){
+ if(!nativeMode||date>=today())return;
+ if(!force&&histState.date===date&&(histState.data||histState.loading||histState.error))return;
+ let state={date,data:null,loading:true,error:''};histState=state;
+ try{let d=await rawApi('native_day',{day:dayNum(date)});if(!d.ok)throw Error(d.error||'Could not read date');state.data=d}
+ catch(e){state.error=e.message==='date_outside_range'?'This date is outside the 90-day editing window.':'Could not load the checklist for this date.'}
+ finally{state.loading=false;if(histState===state&&tab==='plan'&&selectedDate===date)render()}
+ return state.data;
+}
+function historicalPanel(date){
+ if(!nativeMode||date>=today())return '';
+ if(histState.date!==date)loadHistory(date);
+ let st=histState;
+ if(st.loading||st.date!==date)return '<div class="card stack"><h2>Daily check-ins</h2><small>Loading the checklist for this date…</small></div>';
+ if(st.error)return '<div class="card stack"><h2>Daily check-ins</h2><small>'+esc(st.error)+'</small><button type="button" data-hist-act="retry" class="small">Retry</button></div>';
+ let d=st.data;if(!d)return '';
+ let ts=d.tasks,ids=new Set(ts.map(t=>t.id)),archived=d.logs.filter(l=>!ids.has(l.task));
+ let body=ts.map(t=>'<div class="task"><span class="glyph">'+(histRows(d,t).length?'✓':'◇')+'</span><div><h3>'+esc(t.name)+'</h3><small>'+esc(histLabel(d,t))+'</small></div><small>'+esc(t.goal!=null?'Goal '+fmt(t.goal)+' '+t.unit:'')+'</small></div>').join('');
+ if(archived.length)body+='<small>Previously logged · no longer available</small>'+archived.map(l=>'<div class="task"><span class="glyph">◇</span><div><h3>'+esc(l.name||'Archived task')+'</h3><small>'+esc(l.value||fmt(l.amount)+' '+l.unit)+'</small></div></div>').join('');
+ return '<div class="card stack"><div class="row"><h2>Daily check-ins</h2><small>'+ts.filter(t=>histRows(d,t).length).length+'/'+ts.length+' logged</small></div>'+(body||'<small>No tasks were available for this date.</small>')+'<small>Missed a check-in or need to correct something?</small><button class="primary" data-hist-act="open" type="button" '+(!ts.length?'disabled':'')+'>Edit this day</button></div>';
+}
+const planWithHistory=planView;
+planView=function(){let h=planWithHistory();if(planTab!=='agenda'||selectedDate>=today()||!nativeMode)return h;return h.replace(/<\/section>\s*$/,historicalPanel(selectedDate)+'</section>')};
+const historyDialog=document.createElement('dialog');historyDialog.id='historicalSheet';historyDialog.className='ci-sheet';historyDialog.innerHTML='<div class="stack"><div class="ci-head"><div><p class="eyebrow">DAILY EDITOR</p><h2>Edit check-ins</h2></div><button type="button" data-hist-act="close" class="ghost" aria-label="Close editor">✕</button></div><div id="histBody"></div></div>';document.body.append(historyDialog);
+function histChanged(){if(!histDraft)return [];return histDraft.tasks.flatMap(t=>{let orig=histValue(histDraft,t),v=histDraft.values[t.id];if(v===undefined||JSON.stringify(v)===JSON.stringify(orig))return [];if(typeOf(t)==='amount')return [{task:t.id,amount:v}];return [{task:t.id,values:v}]})}
+function histControls(t){
+ let value=Object.hasOwn(histDraft.values,t.id)?histDraft.values[t.id]:histValue(histDraft,t);
+ let controls;
+ if(typeOf(t)==='amount')controls='<div class="ci-controls a-ci-amount"><button type="button" data-hist-act="minus" data-hist-id="'+esc(t.id)+'">−</button><input aria-label="'+esc(t.name)+' total" class="ci-number" type="number" min="0" max="100000" step="any" inputmode="decimal" data-hist-amount="'+esc(t.id)+'" value="'+esc(value??'')+'"><button type="button" data-hist-act="plus" data-hist-id="'+esc(t.id)+'">＋</button><small>'+esc(t.unit)+'</small></div>';
+ else{let opts=typeOf(t)==='intensity'?['light','moderate','intense']:['yes','no'];controls='<div class="ci-controls a-ci-choice">'+opts.map(x=>'<button type="button" data-hist-act="add" data-hist-id="'+esc(t.id)+'" data-hist-value="'+x+'">'+esc(x.charAt(0).toUpperCase()+x.slice(1))+'</button>').join('')+'</div><div class="ci-controls" style="flex-wrap:wrap">'+value.map((x,i)=>'<button type="button" class="small" data-hist-act="remove" data-hist-id="'+esc(t.id)+'" data-hist-index="'+i+'">'+esc(x.charAt(0).toUpperCase()+x.slice(1))+' ×</button>').join('')+'</div>'}
+ return '<article class="ci-card a-ci-card"><div class="row"><div><h3>'+esc(t.name)+'</h3><small>Previously · '+esc(histLabel(histDraft,t))+'</small>'+(t.link_task?'<small>Changes also affect '+esc(histDraft.tasks.find(x=>x.id===t.link_task)?.name||'linked task')+'</small>':'')+'</div><button type="button" class="ghost small" data-hist-act="reset" data-hist-id="'+esc(t.id)+'">Reset</button></div>'+controls+'</article>';
+}
+function paintHist(){if(!histDraft)return;let list=$('#histBody .ci-list'),scroll=list?.scrollTop||0;$('#histBody').innerHTML='<div class="a-ci-meta row"><small>'+esc(dayStr(histDraft.day))+'</small><span class="pill" id="histCount">'+histChanged().length+' changed</span></div><small>Enter the correct total for the day, or add and remove individual choices.</small><div class="ci-list">'+histDraft.tasks.map(histControls).join('')+'</div><div class="ci-footer"><button class="primary" data-hist-act="save" id="histSave" '+(!histChanged().length?'disabled':'')+' type="button">Save changes</button></div>';$('#histBody .ci-list').scrollTop=scroll}
+function updateHistCount(){let n=histChanged().length;$('#histCount').textContent=n+' changed';$('#histSave').disabled=!n||histSaving}
+async function openHist(){if(confirming||drafts.batch?.attempt||pendingCount()||$('#dialog').open){notify('Finish your open or pending check-in first');return}let date=selectedDate,d=await loadHistory(date,true);if(!d||selectedDate!==date||tab!=='plan')return;histDraft={...d,values:Object.create(null)};paintHist();if(!historyDialog.open)historyDialog.showModal()}
+function closeHist(){if(histSaving)return;if(histChanged().length&&!confirm('Discard these unsaved changes?'))return;historyDialog.close();histDraft=null}
+historyDialog.addEventListener('cancel',e=>{e.preventDefault();closeHist()});
+historyDialog.addEventListener('input',e=>{let id=e.target.dataset.histAmount;if(!id||!histDraft||histSaving)return;let v=e.target.value;histDraft.values[id]=v===''?null:Number(v);updateHistCount()});
+async function saveHist(){
+ if(histSaving||!histDraft)return;
+ let items=histChanged();if(!items.length)return;
+ if(items.some(x=>Object.hasOwn(x,'amount')&&(x.amount===null||!Number.isFinite(x.amount)||x.amount<0||x.amount>100000))){notify('Enter a valid non-negative total');return}
+ let changed=new Set(items.map(x=>x.task));if(histDraft.tasks.some(t=>changed.has(t.id)&&t.link_task&&changed.has(t.link_task))){notify('Save the linked source first, then adjust the parent separately.');return}
+ histSaving=true;historyDialog.querySelectorAll('button,input').forEach(x=>x.disabled=true);
+ try{
+  let r=await rawApi('native_day_edit',{day:histDraft.day,revision:histDraft.revision,items});
+  if(!r.ok){if(r.error==='stale_day')notify('Records changed. Close and reopen this day before editing.');else notify(r.error==='activity_busy'?'Another check-in is in progress. Try again.':'Could not save · '+(r.error||'unknown'));return}
+  let date=dayStr(histDraft.day);histDraft=null;historyDialog.close();notify('Check-ins updated');await loadHistory(date,true);try{await refreshNative()}catch{notify('Saved · reopen the app to refresh all totals')}
+ }catch{notify('Could not confirm the save. Reopen the day to verify before retrying.')}
+ finally{histSaving=false;if(histDraft)paintHist()}
+}
+document.addEventListener('click',e=>{let el=e.target.closest('[data-hist-act]');if(!el)return;e.preventDefault();e.stopImmediatePropagation();let a=el.dataset.histAct;if(a==='retry'){loadHistory(selectedDate,true);render();return}if(a==='open'){openHist();return}if(a==='close'){closeHist();return}if(a==='save'){saveHist();return}if(!histDraft||histSaving)return;let t=histDraft.tasks.find(t=>t.id===el.dataset.histId);if(!t)return;let v=histDraft.values[t.id]??histValue(histDraft,t);if(a==='reset')delete histDraft.values[t.id];else if(a==='plus'||a==='minus')histDraft.values[t.id]=Math.max(0,Math.min(100000,Number((Number(v||0)+(a==='plus'?1:-1)*stepOf(t)).toFixed(6))));else if(a==='add'&&Array.isArray(v)&&v.length<20)histDraft.values[t.id]=[...v,el.dataset.histValue];else if(a==='remove'&&Array.isArray(v))histDraft.values[t.id]=v.filter((x,i)=>i!==Number(el.dataset.histIndex));paintHist()},true);
+
 render();
 })();
