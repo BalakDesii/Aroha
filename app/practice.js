@@ -221,5 +221,242 @@ async function saveHist(){
 }
 document.addEventListener('click',e=>{let el=e.target.closest('[data-hist-act]');if(!el)return;e.preventDefault();e.stopImmediatePropagation();let a=el.dataset.histAct;if(a==='retry'){loadHistory(selectedDate,true);render();return}if(a==='open'){openHist();return}if(a==='close'){closeHist();return}if(a==='save'){saveHist();return}if(!histDraft||histSaving)return;let t=histDraft.tasks.find(t=>t.id===el.dataset.histId);if(!t)return;let v=histDraft.values[t.id]??histValue(histDraft,t);if(a==='reset')delete histDraft.values[t.id];else if(a==='plus'||a==='minus')histDraft.values[t.id]=Math.max(0,Math.min(100000,Number((Number(v||0)+(a==='plus'?1:-1)*stepOf(t)).toFixed(6))));else if(a==='add'&&Array.isArray(v)&&v.length<20)histDraft.values[t.id]=[...v,el.dataset.histValue];else if(a==='remove'&&Array.isArray(v))histDraft.values[t.id]=v.filter((x,i)=>i!==Number(el.dataset.histIndex));paintHist()},true);
 
+/* Lab V5: persistent focus indicator, private check-in notes, cumulative targets,
+   and journal archive. Existing sync and activity confirmation remain authoritative. */
+{
+ const isTarget=t=>t?.repeat==='target';
+ const targetGoal=t=>Math.max(.00001,Number(t.goal??t.target)||1);
+ const targetTotal=t=>nativeMode?Math.max(0,Number(t.cumulative)||0):s.logs.filter(l=>l.task===t.id||(t.target_link&&l.task===t.target_link&&l.date>=(t.link_date||today()))).reduce((n,l)=>n+(['no','not done','false'].includes(String(l.value||'').toLowerCase())?0:Number(l.amount)||0),0);
+ const targetDone=t=>targetTotal(t)>=targetGoal(t);
+ const targetList=()=>s.tasks.filter(isTarget);
+ const withTasks=(filter,fn)=>{let original=s.tasks;s.tasks=original.filter(filter);try{return fn()}finally{s.tasks=original}};
+ const daily=fn=>withTasks(t=>!isTarget(t),fn);
+ const originalPct=pct;pct=function(date=today()){return daily(()=>originalPct(date))};
+ const originalTasks=tasks;tasks=function(){return daily(()=>originalTasks())};
+ const dailyHome=todayView;
+ todayView=function(){
+   let all=targetList(),active=all.filter(t=>!targetDone(t)),h=daily(()=>dailyHome());
+   h=h.replace('Every action adds up.',daily(()=>{let eligible=s.tasks.filter(t=>taskGoal(t)!==null&&!['penalty','penalty_boolean'].includes(typeOf(t)));return eligible.filter(isDone).length+' goals reached · '+eligible.filter(t=>!isDone(t)).length+' to go'}));
+   const card='<button type="button" class="lab-target-shortcut" data-act="labTargets5"><span class="lab-target-icon">◎</span><span><b>Targets</b><small>'+active.length+' in progress · '+(all.length-active.length)+' completed</small></span><span>›</span></button>';
+   return h.replace('</section>',card+'</section>');
+ };
+ const oldPanel=nativeTaskPanel;nativeTaskPanel=function(){return daily(()=>oldPanel())};
+ const oldPlanView=planView;
+ const oldFocusView=focusView;
+ focusView=function(){
+   let h=withTasks(t=>!isTarget(t)||!targetDone(t),()=>oldFocusView());
+   if(practiceTab==='home')h=h.replace('</div></section>',quickTile('journal',tr('Journal'),'Private reflections','journalTab3','')+'</div></section>');
+   return h;
+ };
+ // Central Home; retain all five original destinations.
+ const navItems={plan:tabs.plan,focus:tabs.focus,today:tabs.today,growth:tabs.growth,more:tabs.more};
+ Object.keys(tabs).forEach(k=>delete tabs[k]);Object.assign(tabs,navItems);
+ let folderFilter='',targetTab='active',targetBusy=false,journalQuery='',journalMonth='';
+ function targetView(){
+   const all=targetList(),active=all.filter(t=>!targetDone(t)),finished=all.filter(targetDone),folders=[...new Set(all.map(t=>t.folder||'').filter(Boolean))].sort();
+   // Folder progress uses all targets, irrespective of the selected tab.
+   const folderStats=f=>{let members=all.filter(t=>(t.folder||'')===f),done=members.filter(targetDone).length,percent=members.length?Math.round(members.reduce((n,t)=>n+Math.min(1,Math.max(0,targetTotal(t)/targetGoal(t))),0)/members.length*100):0;return {members,done,percent}};
+   const folderCards=folders.length?'<div class="row"><h2>Folders</h2>'+(folderFilter?btn('View all','labFolderPick7','','ghost small'):'<small>'+folders.length+' folders</small>')+'</div><div class="lab-folder-grid7">'+folders.map(f=>{let st=folderStats(f);return btn('<span class="row"><span class="lab-folder-name7">▱ '+esc(f)+'</span><b>'+st.percent+'%</b></span>'+progress(st.percent)+'<small>'+st.done+'/'+st.members.length+' completed</small>','labFolderPick7',f,'lab-folder-card7 '+(folderFilter===f?'selected':''))}).join('')+'</div>':'';
+   let shown=(targetTab==='done'?finished:active).filter(t=>!folderFilter||(t.folder||'')===folderFilter);
+   const groups=new Map();for(const t of shown){let f=t.folder||'Unfiled';if(!groups.has(f))groups.set(f,[]);groups.get(f).push(t)}
+   const row=t=>{let n=targetTotal(t),goal=targetGoal(t),p=Math.min(100,Math.round(n/goal*100)),done=targetDone(t),binary=typeOf(t)!=='amount',linked=s.tasks.find(x=>x.id===t.target_link);
+     return '<article class="lab-target-card"><div class="row"><span class="lab-target-icon">'+(done?'✓':'◎')+'</span><div class="lab-target-title"><h3>'+esc(t.name)+'</h3><small>'+(binary?'Yes / No':esc(t.unit))+' · '+(done?'Completed':'In progress')+'</small></div>'+btn('⋯','labTargetEdit5',t.id,'ghost small')+'</div><div class="row lab-target-value"><span><b>'+(binary?(done?'Done':'Not yet'):fmt(n))+'</b>'+(!binary?' / '+fmt(goal)+' '+esc(t.unit):'')+'</span><b>'+p+'%</b></div>'+progress(p)+(t.target_link?'<small>↗ Linked to '+esc(linked?.name||'previous task')+'</small>':'')+'<div class="row"><small>'+(done?'Goal achieved':binary?'Complete once':fmt(Math.max(0,goal-n))+' '+esc(t.unit)+' remaining')+'</small>'+(done?'':btn(binary?'Log status':'＋ Log progress','labTargetLog5',t.id,'primary small'))+'</div></article>'};
+   return hero('LONG-TERM PROGRESS','Targets','Set a destination. Progress at your own pace.')+'<section class="section lab-targets"><div class="subnav">'+[['agenda','Agenda'],['targets','Targets'],['reminders','Reminders'],['tasks','Tasks']].map(([k,n])=>btn(n,'planTab3',k,k==='targets'?'sel':'')).join('')+'</div><div class="lab-target-hero"><div><p class="eyebrow">YOUR DESTINATIONS</p><h2>'+active.length+' in progress</h2><small>'+finished.length+' goals completed · no daily reset</small></div>'+btn('＋ New target','labTargetNew5','','primary small')+'</div><div class="subnav">'+btn('In progress · '+active.length,'labTargetFilter5','active',targetTab==='active'?'sel':'')+btn('Completed · '+finished.length,'labTargetFilter5','done',targetTab==='done'?'sel':'')+'</div>'+folderCards+(folders.length?'<label>Folder<select id="labFolder5">'+choices([['','All folders'],...folders.map(f=>[f,f])],folderFilter)+'</select></label>':'')+(shown.length?[...groups].map(([f,ts])=>'<section class="stack"><div class="lab-folder-title"><span>▱</span><b>'+esc(f)+'</b><small>'+ts.length+'</small></div>'+ts.map(row).join('')+'</section>').join(''):'<div class="card empty">'+(targetTab==='done'?'Completed targets will appear here.':'Create a goal such as 50 mock tests or 100 pages. Log a little each day until it is complete.')+'</div>')+'<small>Targets stay separate from your daily checklist. Check-ins count towards the same activity history.</small></section>';
+ }
+ planView=function(){if(planTab==='targets')return targetView();let h=daily(()=>oldPlanView());return h.replace(/<div class="subnav">[\s\S]*?<\/div>/,'<div class="subnav">'+[['agenda','Agenda'],['targets','Targets'],['reminders','Reminders'],['tasks','Tasks']].map(([k,n])=>btn(n,'planTab3',k,k===planTab?'sel':'')).join('')+'</div>')};
+ function targetForm(t=null){
+   if(targetBusy)return;
+   let el=$('#labTargetDialog5');if(!el){el=document.createElement('dialog');el.id='labTargetDialog5';document.body.append(el)}
+   const folders=[...new Set(targetList().map(x=>x.folder).filter(Boolean))];
+   const typ=t?typeOf(t):'amount';
+   el.innerHTML='<form class="stack"><div class="row"><h2>'+(t?'Edit target':'New target')+'</h2><button type="button" class="ghost" id="labTargetClose5" aria-label="Close">×</button></div><label>What are you aiming for?<input name="name" required maxlength="60" value="'+esc(t?.name||'')+'" placeholder="e.g. Complete 30 mock tests"></label><label>Target type<select name="type" '+(t?'disabled':'')+'>'+choices([['amount','Amount · accumulate progress'],['yesno','Yes / No · complete once']],typ==='amount'?'amount':'yesno')+'</select></label><div class="grid" id="labTargetAmount6"><label>Total goal<input type="number" name="goal" min="0.01" max="100000000" step="any" value="'+esc(t?targetGoal(t):'')+'" placeholder="30"></label><label>Unit<input name="unit" maxlength="20" '+(t?'readonly':'')+' value="'+esc(t?.raw_unit||t?.unit||'')+'" placeholder="tests"></label></div><label>Linked task <small>Optional · its future check-ins also advance this target</small><select name="target_link"></select></label><label>Folder <small>Optional</small><input name="folder" maxlength="60" list="labFolderOptions5" value="'+esc(t?.folder||'')+'" placeholder="e.g. JEE preparation"><datalist id="labFolderOptions5">'+folders.map(f=>'<option value="'+esc(f)+'">').join('')+'</datalist></label><small id="labTargetHelp6"></small><button type="submit" class="primary">Save target</button>'+(t?'<button type="button" id="labTargetDelete5" class="ghost danger">Remove target · keep history</button>':'')+'</form>';
+   const form=el.querySelector('form'),kind=form.elements.type,unitEl=form.elements.unit,linkEl=form.elements.target_link,goalEl=form.elements.goal;
+   const norm=u=>({h:'hours',hr:'hours',hrs:'hours',l:'litres',min:'minutes',times:'counts'}[String(u||'').trim().toLowerCase()]||String(u||'').trim().toLowerCase());
+   const refreshLinks=()=>{let amount=kind.value==='amount',unit=amount?norm(unitEl.value):'yes_no',prev=linkEl.value||t?.target_link||'';el.querySelector('#labTargetAmount6').hidden=!amount;goalEl.required=amount;unitEl.required=amount;
+      let matches=s.tasks.filter(x=>!isTarget(x)&&x.id!==t?.id&&(amount?typeOf(x)==='amount'&&norm(x.raw_unit||x.unit)===unit:['yesno','boolean'].includes(typeOf(x))));
+      let opts=[['','No linked task'],...matches.map(x=>[x.id,x.name])];if(prev&&!opts.some(x=>x[0]===prev)&&prev===t?.target_link)opts.push([prev,'Previously linked task']);linkEl.innerHTML=choices(opts,prev);
+      if(t?.target_link&&targetTotal(t)>0){linkEl.disabled=true;el.querySelector('#labTargetHelp6').textContent='A link with recorded progress is preserved to keep its history accurate.'}else{el.querySelector('#labTargetHelp6').textContent=amount?'Choose a compatible task with the same unit. Direct target logs remain independent.':'Yes completes the target. No records an attempt without completing it.'}
+   };kind.addEventListener('change',refreshLinks);unitEl.addEventListener('input',refreshLinks);refreshLinks();
+   el.querySelector('#labTargetClose5').onclick=()=>el.close();
+   const del=el.querySelector('#labTargetDelete5');
+   if(del)del.onclick=async()=>{if(targetBusy||!confirm('Remove this target? Previous check-ins will remain in history.'))return;targetBusy=true;try{if(nativeMode){let r=await rawApi('native_task_delete',{id:t.id});if(!r.ok)throw Error(r.error||'Could not remove');await refreshNative()}else{s.tasks=s.tasks.filter(x=>x.id!==t.id);change()}el.close();render();notify('Target removed')}catch(e){notify('Could not remove target')}finally{targetBusy=false}};
+   el.querySelector('form').onsubmit=async e=>{e.preventDefault();if(targetBusy)return;let v=Object.fromEntries(new FormData(e.currentTarget)),name=v.name.trim(),type=t?typeOf(t):(v.type||'amount'),unit=type==='amount'?v.unit.trim():'yes_no',goal=type==='amount'?Number(v.goal):1,folder=v.folder.trim(),target_link=linkEl.disabled?(t?.target_link||''):(v.target_link||'');if(!name||!unit||!(goal>0)){notify('Enter a name, amount and unit');return}targetBusy=true;let submit=e.currentTarget.querySelector('[type=submit]');submit.disabled=true;try{if(nativeMode){let r=await rawApi('native_task_put',{task:{id:t?.id||'',name,unit,type,step:1,goal,repeat:'target',folder,target_link}});if(!r.ok){notify(r.error==='invalid_task_or_limit'?'Could not save · personal task limit may have been reached':'Could not save target');return}await refreshNative()}else{let x={...t,id:t?.id||uid(),name,unit,raw_unit:unit,type,step:1,goal,target:goal,repeat:'target',folder,target_link,link_date:t?.target_link===target_link?t?.link_date:today(),instances:[]};s.tasks=t?s.tasks.map(a=>a.id===t.id?x:a):[...s.tasks,x];change()}targetTab='active';folderFilter='';el.close();render();notify('Target saved')}catch{notify('Could not save target · please retry')}finally{targetBusy=false;submit.disabled=false}};
+   el.showModal();
+ }
+ // Note metadata travels with the idempotent activity batch, never with group receipts.
+ const originalRaw=rawApi;rawApi=function(op,extra={}){
+   if(op==='native_confirm'&&drafts.batch?.id===extra.batch){let notes=drafts.batch.notes||{};extra={...extra,items:(extra.items||[]).map(i=>({...i,note:String(notes[i.task]||i.note||'').slice(0,400)}))}}
+   if(op==='native_edit'&&!extra.delete&&formAction?.act==='nativeLog'){let note=$('#form [name="labNote5"]');if(note)extra={...extra,note:note.value.slice(0,400)}}
+   return originalRaw(op,extra)
+ };
+ const originalBatch=makeBatchState;makeBatchState=function(b,rows){let x=originalBatch(b,rows);for(let l of x.logs){if(String(l.id).startsWith(b.id+':')&&b.notes?.[l.task])l.note=b.notes[l.task]}return x};
+
+ // Check-in V8: one renderer, one scroll area, in-place updates for fast taps.
+ // The core draft/confirmation pipeline remains the only persistence path.
+ let ciOpenId='',ciFilter='';
+ const ciHas8=v=>Array.isArray(v)?v.length>0:Number(v)>0;
+ const ciAmount8=t=>['amount','penalty'].includes(typeOf(t));
+ const ciPrev8=(t,b)=>isTarget(t)?targetTotal(t):total(t.id,b.date);
+ const ciGoal8=t=>isTarget(t)?targetGoal(t):taskGoal(t);
+ const ciUnit8=t=>String(t.unit||'');
+ const ciDay8=d=>{if(d===today())return 'Today';try{return new Date(d+'T12:00:00Z').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'})}catch{return d}};
+ function ciCatalog8(){
+   let b=drafts.batch;if(!b)return [];
+   return s.tasks.filter(t=>(!singleTask||t.id===singleTask)&&(!isTarget(t)||!targetDone(t)||Object.hasOwn(b.items,t.id)));
+ }
+ function ciLabel8(t,b){
+   if(isTarget(t))return typeOf(t)==='amount'?fmt(targetTotal(t))+' / '+fmt(targetGoal(t))+' '+ciUnit8(t):'Target · '+(targetDone(t)?'Completed':'Not yet completed');
+   if(ciAmount8(t)){let p=ciPrev8(t,b),g=ciGoal8(t);return fmt(p)+(g!==null&&g!==undefined?' / '+fmt(g):'')+' '+ciUnit8(t)+(b.date===today()?' today':' logged')}
+   let previous=prevValue(t,b.date);if(previous==='—')return 'Not logged for this date';let parts=previous.split(' + '),counts={};for(let x of parts)counts[x]=(counts[x]||0)+1;return Object.entries(counts).map(([x,n])=>(n>1?n+'× ':'')+x).join(' · ');
+ }
+ function ciValue8(t,v){if(!ciHas8(v))return '';if(!Array.isArray(v))return selectedValue(t,v);
+   const counts={};for(const x of v)counts[x]=(counts[x]||0)+1;return Object.entries(counts).map(([x,n])=>(n>1?n+'× ':'')+x).join(' · ');
+ }
+ function ciRow8(t,b){
+   const v=valueAt(t),active=ciHas8(v),open=!!singleTask||ciOpenId===t.id,kind=taskKind(t),id=esc(t.id),typ=typeOf(t),arr=Array.isArray(v),prev=ciPrev8(t,b),goal=ciGoal8(t);
+   let opts=typ==='intensity'?['Light','Moderate','Intense']:typ==='boolean'?['Done','Not done']:['Yes','No'];
+   let controls=arr?'<div class="ci8-choice">'+opts.map(x=>btn(esc(x)+'<span data-ci8-count="'+esc(x)+'">'+(v.filter(k=>k===x).length||'')+'</span>','v8Choice',t.id+'|'+x,'ci8-choice-btn '+(v.includes(x)?'selected':''))).join('')+'</div><div class="ci8-selection"><span data-ci8-current>'+esc(ciValue8(t,v)||'Select a value')+'</span>'+btn('Undo','v8Undo',t.id,'ghost small ci8-undo')+'</div>':'<div class="ci8-stepper">'+btn('−','v8Minus',t.id,'ci8-step')+'<label class="ci8-number-wrap"><input data-v8-amount="'+id+'" aria-label="'+esc(t.name)+' amount" type="number" min="0" max="100000" step="any" inputmode="decimal" value="'+esc(v)+'"><small>'+esc(ciUnit8(t))+'</small></label>'+btn('+','v8Plus',t.id,'ci8-step ci8-plus')+'</div><div class="ci8-totals"><span><small>'+(isTarget(t)?'Total':'Before')+'</small><b>'+fmt(prev)+'</b></span><span><small>Adding</small><b data-ci8-add>+'+fmt(v)+'</b></span><span><small>After</small><b data-ci8-after>'+fmt(prev+Number(v||0))+(goal!==null&&goal!==undefined?' / '+fmt(goal):'')+'</b></span></div>';
+   const note=String(b.notes?.[t.id]||'');
+   return '<article id="ci-'+id+'" data-ci8-task="'+id+'" class="ci8-card'+(active?' ci8-selected':'')+(open?' ci8-open':'')+'"><button type="button" class="ci8-row" data-act="v8Expand" data-id="'+id+'" aria-expanded="'+open+'"><span class="d-taskicon d-kind-'+kind+'">'+visualIcon(kind)+'</span><span class="ci8-copy"><strong>'+esc(t.name)+'</strong><small>'+esc(ciLabel8(t,b))+'</small></span><span class="ci8-value" data-ci8-value '+(!active?'hidden':'')+'>'+esc(ciValue8(t,v))+'</span><span class="ci8-arrow" aria-hidden="true">⌄</span></button><div class="ci8-controls" '+(!open?'hidden':'')+'>'+controls+'<details class="ci8-note" '+((note||b.focusTask===t.id)?'open':'')+'><summary>Private note <small>optional</small></summary><textarea data-v8-note="'+id+'" maxlength="400" rows="2" placeholder="What did you work on?">'+esc(note)+'</textarea></details></div></article>';
+ }
+ function ciRenderMeta8(){
+   let b=drafts.batch;if(!b)return;let n=pendingCount(),count=$('#ci8Count'),footer=$('#ci8FooterCount'),review=$('#ciBody [data-act="ciReview"]'),confirm=$('#ciBody [data-act="ciConfirm"]');
+   if(count)count.textContent=n+' selected';
+   if(footer)footer.textContent=n?n+' '+(n===1?'activity':'activities')+' · Draft saved':'Choose an activity to begin';
+   if(review)review.disabled=!n||confirming;
+   if(confirm)confirm.disabled=(!n&&!b.attempt)||confirming;
+ }
+ function ciFilter8(){
+   let q=ciFilter.trim().toLowerCase(),visible=0;
+   for(const c of $('#ciBody').querySelectorAll('[data-ci8-task]')){
+     const t=s.tasks.find(x=>x.id===c.dataset.ci8Task);
+     c.hidden=!!q&&!String(t?.name||'').toLowerCase().includes(q);if(!c.hidden)visible++;
+   }
+   for(const g of $('#ciBody').querySelectorAll('[data-ci8-group]'))g.hidden=!Array.from(g.querySelectorAll('[data-ci8-task]')).some(c=>!c.hidden);const empty=$('#ci8NoMatches');if(empty)empty.hidden=visible>0||!q;
+ }
+ function ciPaintCard8(t,{input=false}={}){
+   const b=drafts.batch,c=document.getElementById('ci-'+t.id);if(!b||!c)return;let v=valueAt(t),active=ciHas8(v),val=c.querySelector('[data-ci8-value]');
+   c.classList.toggle('ci8-selected',active);if(val){val.hidden=!active;val.textContent=ciValue8(t,v)}
+   const add=c.querySelector('[data-ci8-add]'),after=c.querySelector('[data-ci8-after]'),num=c.querySelector('[data-v8-amount]'),cur=c.querySelector('[data-ci8-current]');
+   if(num&&!input)num.value=String(v);
+   if(add)add.textContent='+'+fmt(v);
+   if(after){let g=ciGoal8(t);after.textContent=fmt(ciPrev8(t,b)+Number(v||0))+(g!==null&&g!==undefined?' / '+fmt(g):'')}
+   if(cur)cur.textContent=ciValue8(t,v)||'Select a value';
+   if(Array.isArray(v))for(const choice of c.querySelectorAll('.ci8-choice-btn')){let mark=choice.querySelector('[data-ci8-count]'),n=v.filter(x=>x===mark.dataset.ci8Count).length;mark.textContent=n||'';choice.classList.toggle('selected',n>0);choice.setAttribute('aria-pressed',String(n>0))}
+   const undo=c.querySelector('[data-act="v8Undo"]');if(undo)undo.disabled=!active;
+   ciRenderMeta8();
+ }
+ function ciSet8(t,v,input=false){
+   let b=drafts.batch;if(!b||b.attempt||confirming)return;
+   if(Array.isArray(v)){if(v.length)b.items[t.id]=v.slice(0,20);else delete b.items[t.id]}
+   else{v=Math.max(0,Math.min(100000,Number(v)||0));v=Number(v.toFixed(3));if(v)b.items[t.id]=v;else delete b.items[t.id]}
+   keepDraft();ciPaintCard8(t,{input});
+ }
+ renderCI=function(){
+   let b=drafts.batch;if(!b)return;const body=$('#ciBody'),scroll=body.querySelector('.ci8-scroll')?.scrollTop||0,n=pendingCount(),rows=rowsForBatch();
+   const review=ciReview||!!b.attempt;
+   $('#ciTitle').textContent=review?'Review check-in':singleTask?(s.tasks.find(t=>t.id===singleTask)?.name||'Check in'):'Quick check-in';
+   $('#ciSheet').classList.toggle('ci8-reviewing',review);
+   const meta='<div class="ci8-meta"><span>'+esc(ciDay8(b.date))+'</span><span id="ci8Count">'+n+' selected</span></div>';
+   if(review){
+     body.innerHTML=meta+'<div class="ci8-scroll ci8-review-list">'+(rows.length?rows.map(({t,v})=>'<article class="ci8-review-row"><span class="d-taskicon d-kind-'+taskKind(t)+'">'+visualIcon(taskKind(t))+'</span><div><strong>'+esc(t.name)+'</strong>'+(b.notes?.[t.id]?'<small class="ci8-review-note">'+esc(b.notes[t.id])+'</small>':'')+'</div><b>'+esc(ciValue8(t,v))+'</b></article>').join(''):'<div class="ci8-empty">No activities selected.</div>')+'<small class="ci8-review-hint">Only confirmed changes count. Notes remain private.</small></div><div class="ci8-footer"><span class="ci8-footer-copy">'+(b.attempt?'Confirmation pending · retry safely':'Ready to save '+n+' '+(n===1?'activity':'activities'))+'</span>'+btn(confirming?'Saving…':b.attempt?'Retry confirmation':'Confirm check-in','ciConfirm','','primary ci8-submit')+(!b.attempt?btn('Back to selection','ciBack','','ghost ci8-secondary'):'')+'</div>';
+     if(confirming)body.querySelectorAll('button').forEach(x=>x.disabled=true);
+     ciRenderMeta8();translateDOM($('#ciSheet'));return;
+   }
+   const catalog=ciCatalog8(),habits=catalog.filter(t=>!isTarget(t)),targets=catalog.filter(isTarget);
+   const group=(title,list)=>list.length?'<section data-ci8-group><div class="ci8-group"><span>'+esc(title)+'</span><small>'+list.length+'</small></div>'+list.map(t=>ciRow8(t,b)).join('')+'</section>':'';
+   const search=!singleTask&&catalog.length>5?'<div class="ci8-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" id="ci8Search" placeholder="Find an activity" aria-label="Find an activity" value="'+esc(ciFilter)+'"></div>':'';
+   const content=singleTask?catalog.map(t=>ciRow8(t,b)).join(''):group('Daily activities',habits)+group('Targets',targets);
+   body.innerHTML=meta+search+'<div class="ci8-scroll ci-list">'+(catalog.length?content:'<div class="ci8-empty"><b>No activities to check in</b><small>Add a task or target in Plan.</small>'+btn('Open Plan','v8Plan','','primary')+'</div>')+'<div id="ci8NoMatches" class="ci8-empty" hidden>No matching activities.</div></div><div class="ci8-footer"><div class="ci8-footer-top"><span id="ci8FooterCount" class="ci8-footer-copy"></span>'+btn('Discard','ciDiscard','','ghost small ci8-discard')+'</div>'+btn(singleTask?'Confirm check-in':'Review & confirm',singleTask?'ciConfirm':'ciReview','','primary ci8-submit')+'</div>';
+   ciRenderMeta8();ciFilter8();const list=body.querySelector('.ci8-scroll');if(list)list.scrollTop=scroll;translateDOM($('#ciSheet'));
+ };
+ openCI=function(date=today(),id=''){
+   ensureTypes();let b=getBatch(date);
+   if(id&&pendingCount()&&Object.keys(b.items).some(x=>x!==id)){notify('Resume your existing batch first');id=''}
+   singleTask=id||null;ciReview=!!b.attempt;ciFilter='';ciOpenId=id||b.focusTask||'';
+   renderCI();let el=$('#ciSheet');if(!el.open){el.showModal();$('#ciClose')?.focus({preventScroll:true})}
+   if(b.date!==date&&pendingCount())notify('Resuming check-in for '+b.date);
+   const list=$('#ciBody .ci8-scroll');if(list)list.scrollTop=0;
+ };
+ const oldNotify8=notify;notify=function(msg){const sheet=$('#ciSheet');if(!sheet?.open)return oldNotify8(msg);let n=$('#ci8Notice');if(!n){n=document.createElement('div');n.id='ci8Notice';n.className='ci8-notice';n.setAttribute('role','status');sheet.append(n)}n.textContent=String(msg);n.hidden=false;clearTimeout(n._hide);n._hide=setTimeout(()=>n.hidden=true,3200)};
+ $('#ciSheet').addEventListener('close',()=>{let n=$('#ci8Notice');if(n)n.hidden=true});
+ document.addEventListener('click',e=>{
+   const el=e.target.closest('[data-act^="v8"]');if(!el||!el.closest('#ciSheet'))return;
+   e.preventDefault();e.stopImmediatePropagation();const a=el.dataset.act,id=el.dataset.id,b=drafts.batch;if(!b||confirming||b.attempt)return;
+   if(a==='v8Plan'){closeCI();tab='plan';planTab='tasks';render();return}
+   if(a==='v8Expand'){
+     if(singleTask)return;ciOpenId=ciOpenId===id?'':id;
+     for(const c of $('#ciBody').querySelectorAll('[data-ci8-task]')){const open=c.dataset.ci8Task===ciOpenId;c.classList.toggle('ci8-open',open);c.querySelector('.ci8-row').setAttribute('aria-expanded',String(open));c.querySelector('.ci8-controls').hidden=!open}
+     return;
+   }
+   if(a==='v8Choice'){const [tid,v]=id.split('|'),t=s.tasks.find(x=>x.id===tid);if(t){let arr=valueAt(t);if(arr.length>=20){notify('Maximum 20 selections per activity');return}ciSet8(t,[...arr,v])}return}
+   let t=s.tasks.find(x=>x.id===id);if(!t)return;let v=valueAt(t);
+   if(a==='v8Plus'||a==='v8Minus')ciSet8(t,Number(v)+(a==='v8Plus'?1:-1)*stepOf(t));
+   if(a==='v8Undo'&&Array.isArray(v))ciSet8(t,v.slice(0,-1));
+ },true);
+ $('#ciBody').addEventListener('input',e=>{
+   const input=e.target,b=drafts.batch;if(!b||b.attempt||confirming)return;
+   if(input.id==='ci8Search'){ciFilter=input.value;ciFilter8();return}
+   if(input.dataset.v8Note){b.notes??={};b.notes[input.dataset.v8Note]=input.value.slice(0,400);keepDraft();return}
+   if(input.dataset.v8Amount){let t=s.tasks.find(x=>x.id===input.dataset.v8Amount),v=Number(input.value);if(t&&Number.isFinite(v)&&v>=0&&v<=100000)ciSet8(t,v,true)}
+ });
+ $('#ciBody').addEventListener('change',e=>{const id=e.target.dataset.v8Amount,t=s.tasks.find(x=>x.id===id);if(t)e.target.value=String(valueAt(t))});
+ const oldNativeLog=nativeLogDialog;nativeLogDialog=function(l){oldNativeLog(l);if(l&&$('#dialog').open){let area=$('#fields');if(!area.querySelector('[name="labNote5"]')){let label=document.createElement('label');label.textContent='Private activity note';let input=document.createElement('textarea');input.name='labNote5';input.maxLength=400;input.value=l.note||'';label.append(input);area.append(label)}}};
+ const oldHistory=historyView;historyView=function(){let html=oldHistory(),holder=document.createElement('div');holder.innerHTML=html;for(let row of holder.querySelectorAll('.a-history-row')){let id=row.querySelector('[data-act="editLog"]')?.dataset.id,l=s.logs.find(x=>x.id===id);if(l?.note){let p=document.createElement('p');p.className='lab-history-note';p.textContent=l.note;row.firstElementChild.append(p)}}return holder.innerHTML};
+ // A journal library with full text search, month filter and dated, expandable entries.
+ journalView=function(){
+   const all=[...s.journals].sort((a,b)=>String(b.date).localeCompare(String(a.date))),months=[...new Set(all.map(j=>String(j.date).slice(0,7)))],q=journalQuery.trim().toLowerCase(),filtered=all.filter(j=>(!journalMonth||String(j.date).startsWith(journalMonth))&&(!q||String(j.title+' '+j.body).toLowerCase().includes(q)));
+   return hero('PRIVATE SPACE','Journal','A place to return to yourself.')+'<section class="section lab-journal"><div class="lab-journal-hero"><span class="eyebrow">A MOMENT FOR YOURSELF</span><h2>What is on your mind?</h2><p>Capture a thought, a lesson or something worth remembering.</p>'+btn('＋ Write an entry','journal','','primary')+'</div><div class="row"><h2>Past entries</h2><small>'+all.length+' reflections</small></div><form id="labJournalSearch5" class="lab-journal-search"><input name="q" type="search" placeholder="Search your journal" value="'+esc(journalQuery)+'"><button type="submit" class="small">Search</button></form>'+(months.length?'<label>Month<select id="labJournalMonth5">'+choices([['','All months'],...months.map(m=>[m,new Date(m+'-01T12:00:00Z').toLocaleDateString(undefined,{month:'long',year:'numeric',timeZone:'UTC'})])],journalMonth)+'</select></label>':'')+(filtered.length?filtered.map(j=>{let d=new Date(j.date+'T12:00:00Z');return '<article class="lab-journal-entry"><div class="lab-journal-date"><b>'+esc(d.getUTCDate())+'</b><small>'+esc(d.toLocaleDateString(undefined,{month:'short',timeZone:'UTC'}))+'</small></div><div class="lab-journal-body"><h3>'+esc(j.title||'Reflection')+'</h3><small>'+esc(j.date)+'</small><details><summary>'+esc(String(j.body||'').slice(0,100))+(String(j.body||'').length>100?'…':'')+'</summary><p>'+esc(j.body||'')+'</p></details></div>'+btn('Edit','editJournal',j.id,'ghost small')+'</article>'}).join(''):'<div class="card empty">'+(all.length?'No matching entries.':'Your first page is waiting.')+'</div>')+'<small>Only you can access your personal journal through your workspace.</small></section>';
+ };
+ // Header timer chip is shown on every page, including an elapsed paused session.
+ function timerBadge(){
+   let el=$('#labTimer5');if(!el){el=document.createElement('button');el.id='labTimer5';el.type='button';el.className='lab-timer-chip';el.dataset.act='labTimer5';el.setAttribute('aria-label','Open active focus timer');$('#status').before(el)}
+   let f=s.focus,visible=!!(f.start||f.elapsed);el.hidden=!visible;if(!visible)return;
+   el.innerHTML='<span class="lab-timer-dot '+(f.start?'running':'')+'"></span><span>'+esc(clock())+'</span>';el.title=f.start?'Focus running':'Focus paused · return to finish';
+ }
+ function toggleTimer(){
+   if(s.focus.start){s.focus.elapsed=elapsed();s.focus.start=0;change();return}
+   if(elapsed()>=s.focus.duration*60){notify('Finish or reset this session first');return}
+   const first=!s.focus.sessionId||!s.focus.elapsed;if(first)s.focus.sessionId=uid();
+   s.focus.start=Date.now();let sid=s.focus.sessionId,started=Math.floor(s.focus.start/1000);change();
+   if(first&&auth&&nativeMode)rawApi('focus_started',{id:sid,started}).catch(()=>{});
+ }
+ function finishTimer(){
+   let sec=Math.min(elapsed(),s.focus.duration*60);if(!sec){notify('Start a session first');return}
+   let t=s.tasks.find(x=>x.id===s.focus.link),factor=timeFactor(t);
+   if(!t||!factor||typeOf(t)!=='amount'){s.practiceFocus=(s.practiceFocus||0)+sec;s.focus.start=0;s.focus.elapsed=0;delete s.focus.sessionId;change();notify('Session finished · no linked activity');return}
+   if(drafts.batch?.attempt||pendingCount()){notify('Finish your pending check-in first');return}
+   if(isTarget(t)&&targetDone(t)){notify('This target is already completed; select another activity');return}
+   if(drafts.batch&&drafts.batch.date!==today())drafts.batch=null;
+   let b=getBatch(today());b.items[t.id]=Math.max(.01,Math.round(sec/factor*100)/100);b.focusTask=t.id;
+   s.practiceFocus=(s.practiceFocus||0)+sec;s.focus.start=0;s.focus.elapsed=0;delete s.focus.sessionId;keepDraft();change();openCI(today(),t.id);
+ }
+ const renderBefore5=render;render=function(){renderBefore5();timerBadge();if(tab==='journal'){let f=$('#labJournalSearch5');if(f)f.onsubmit=e=>{e.preventDefault();journalQuery=new FormData(f).get('q')||'';render()}}};
+ window.addEventListener('click',e=>{
+   const b=e.target.closest('[data-act]');if(!b)return;let a=b.dataset.act,id=b.dataset.id;
+   if(!['focusToggle','finishFocus','resetFocus','labTimer5','labTargets5','labTargetNew5','labTargetEdit5','labTargetLog5','labTargetFilter5','labFolderPick7','labTheme5'].includes(a))return;
+   e.preventDefault();e.stopImmediatePropagation();
+   switch(a){
+   case 'focusToggle':toggleTimer();break;
+   case 'finishFocus':finishTimer();break;
+   case 'resetFocus':if(confirm('Reset this focus session?')){s.focus.start=0;s.focus.elapsed=0;delete s.focus.sessionId;change()}break;
+   case 'labTimer5':practiceTab='focus';tab='focus';render();scrollTo(0,0);break;
+   case 'labTargets5':tab='plan';planTab='targets';render();scrollTo(0,0);break;
+   case 'labTargetNew5':targetForm();break;
+   case 'labTargetEdit5':targetForm(targetList().find(t=>t.id===id));break;
+   case 'labTargetLog5':{let t=targetList().find(t=>t.id===id);if(t&&!targetDone(t))openCI(today(),id);break}
+   case 'labTargetFilter5':targetTab=id;render();break;
+   case 'labFolderPick7':folderFilter=folderFilter===id?'':id;if(folderFilter)targetTab=targetList().some(t=>t.folder===folderFilter&&!targetDone(t))?'active':'done';render();break;
+   case 'labTheme5':s.theme=s.theme==='light'?'dark':'light';change();break;
+   }
+ },true);
+ document.addEventListener('change',e=>{if(e.target.id==='labFolder5'){folderFilter=e.target.value;render()}if(e.target.id==='labJournalMonth5'){journalMonth=e.target.value;render()}});
+ const style=document.createElement('style');style.textContent=String.raw`
+ .lab-timer-chip{display:flex;align-items:center;gap:6px;flex:none;background:var(--soft);color:var(--accent);font-variant-numeric:tabular-nums;font-size:12px;padding:8px 10px;border-radius:20px;white-space:nowrap}.lab-timer-chip[hidden]{display:none}.lab-timer-dot{height:8px;width:8px;border-radius:50%;background:currentColor;opacity:.6}.lab-timer-dot.running{opacity:1;box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 15%,transparent);animation:labPulse 2s ease-in-out infinite}@keyframes labPulse{50%{box-shadow:0 0 0 6px transparent}}.top:has(.lab-timer-chip:not([hidden])) #status{max-width:80px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.nav button[data-id="today"]{position:relative}.nav button[data-id="today"] svg{box-sizing:content-box;padding:6px;border-radius:14px;background:var(--soft);margin-top:-7px}.nav button[data-id="today"].active svg{background:var(--accent);color:var(--on)}button.d-sun{background:transparent;border:0;cursor:pointer;padding:0;pointer-events:auto}.lab-target-shortcut{display:flex;text-align:left;align-items:center;gap:13px;width:100%;padding:15px;border:1px solid var(--line);background:var(--panel);border-radius:18px}.lab-target-shortcut>span:nth-child(2){flex:1;display:grid;gap:4px}.lab-target-icon{display:grid;place-items:center;flex:none;width:37px;height:37px;background:var(--soft);color:var(--accent);font-size:21px;border-radius:12px}.lab-target-hero,.lab-journal-hero{background:linear-gradient(135deg,var(--panel),var(--soft));border:1px solid var(--line);border-radius:22px;padding:20px;display:grid;gap:10px}.lab-target-hero{display:flex;align-items:center;justify-content:space-between;gap:12px}.lab-target-hero h2{font-size:24px;margin:4px 0}.lab-target-card{display:grid;gap:12px;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:18px}.lab-target-card .row:first-child{justify-content:flex-start}.lab-target-title{flex:1;min-width:0;overflow-wrap:anywhere}.lab-target-value{font-variant-numeric:tabular-nums}.lab-target-value span b{font-size:25px;font-weight:700;letter-spacing:-.8px}.lab-target-value>b{color:var(--accent);font-size:15px}.lab-folder-title{display:flex;gap:9px;align-items:center;padding:8px 3px}.lab-folder-title>small{margin-left:auto}.lab-folder-title>span{color:var(--accent);font-size:20px}.lab-note-box{font-size:12px;color:var(--sub);padding-top:4px}.lab-note-box summary{cursor:pointer;padding:7px 0;color:var(--accent)}.lab-note-box textarea{min-height:58px;font-size:13px;padding:10px}.lab-history-note,.lab-review-note{white-space:pre-wrap;overflow-wrap:anywhere;display:block;font-size:12px;color:var(--sub);border-left:2px solid var(--accent);padding-left:8px;margin-top:5px}.a-ci-review .row:has(.lab-review-note){flex-wrap:wrap}.lab-review-note{width:100%;margin-bottom:6px}.lab-journal-hero p{color:var(--sub);font-size:13px}.lab-journal-hero button{justify-self:start;margin-top:6px}.lab-journal-entry{display:flex;align-items:flex-start;gap:12px;padding:16px 12px;background:var(--panel);border:1px solid var(--line);border-radius:18px}.lab-journal-date{flex:none;display:grid;justify-items:center;min-width:38px;background:var(--soft);padding:9px 5px;border-radius:10px}.lab-journal-date b{font-size:21px;line-height:1}.lab-journal-date small{font-size:10px;text-transform:uppercase}.lab-journal-body{flex:1;min-width:0;display:grid;gap:4px}.lab-journal-body h3{overflow-wrap:anywhere}.lab-journal-body details{font-size:13px;color:var(--sub);overflow-wrap:anywhere}.lab-journal-body details p{color:var(--text);white-space:pre-wrap;margin-top:8px}.lab-journal-search{display:flex;gap:8px}.lab-journal-search input{min-width:0}.lab-journal-search button{flex:none}.lab-targets .subnav{overflow-x:auto}.lab-targets .subnav button{white-space:nowrap;font-size:11px}@media(prefers-reduced-motion:reduce){.lab-timer-dot.running{animation:none}}
+`;style.textContent+="#labTargetAmount6[hidden]{display:none!important}";style.textContent+=' .lab-folder-grid7{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:9px}.lab-folder-card7{display:grid;gap:10px;text-align:left;padding:14px;background:var(--panel);border:1px solid var(--line);border-radius:16px;min-width:0}.lab-folder-card7.selected{border-color:var(--accent)}.lab-folder-card7 .row{align-items:flex-start;gap:6px}.lab-folder-name7{font-weight:650;overflow-wrap:anywhere;min-width:0}.lab-folder-card7 b{color:var(--accent);flex:none}.lab-folder-card7 .progress{height:5px}.lab-folder-card7 small{font-size:11px}';document.head.append(style);
+ setInterval(timerBadge,1000);
+ if(window.__arohaLaunch==='focus'){practiceTab='focus';tab='focus'}
+}
+
 render();
 })();
