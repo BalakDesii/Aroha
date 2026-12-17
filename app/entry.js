@@ -33,6 +33,6 @@
  let native=await post(auth.endpoint,{uid:auth.uid,token:auth.token,op:'native_read'});
  if(!native.ok)throw Error('native_read');
  window.__arohaNative=native;window.__arohaNativeMode=true;window.__arohaAuth=auth;
- phase('Almost ready…');await load('core.js?v=20261215-home-touch2');delete window.__arohaAuth;await load('workspace.js?v=20261215-home-touch2');await load('practice.js?v=20261215-home-touch2');reveal();
+ phase('Almost ready…');await load('core.js?v=20261217-production-v9');delete window.__arohaAuth;await load('workspace.js?v=20261217-production-v9');await load('practice.js?v=20261217-production-v9');reveal();
  }catch(e){fallback(e?.message)}
 })();
