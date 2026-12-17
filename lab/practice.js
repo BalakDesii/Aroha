@@ -215,8 +215,8 @@ renderCI=function(){compactCI();translateDOM($('#ciSheet'))};
  }
  function ciLabel8(t,b){
    if(isTarget(t))return typeOf(t)==='amount'?fmt(targetTotal(t))+' / '+fmt(targetGoal(t))+' '+ciUnit8(t):'Target · '+(targetDone(t)?'Completed':'Not yet completed');
-   if(ciAmount8(t)){let p=ciPrev8(t,b),g=ciGoal8(t);return fmt(p)+(g!==null&&g!==undefined?' / '+fmt(g):'')+' '+ciUnit8(t)+' today'}
-   let previous=prevValue(t,b.date);return previous==='—'?'Not logged for this date':previous;
+   if(ciAmount8(t)){let p=ciPrev8(t,b),g=ciGoal8(t);return fmt(p)+(g!==null&&g!==undefined?' / '+fmt(g):'')+' '+ciUnit8(t)+(b.date===today()?' today':' logged')}
+   let previous=prevValue(t,b.date);if(previous==='—')return 'Not logged for this date';let parts=previous.split(' + '),counts={};for(let x of parts)counts[x]=(counts[x]||0)+1;return Object.entries(counts).map(([x,n])=>(n>1?n+'× ':'')+x).join(' · ');
  }
  function ciValue8(t,v){if(!ciHas8(v))return '';if(!Array.isArray(v))return selectedValue(t,v);
    const counts={};for(const x of v)counts[x]=(counts[x]||0)+1;return Object.entries(counts).map(([x,n])=>(n>1?n+'× ':'')+x).join(' · ');
@@ -241,7 +241,7 @@ renderCI=function(){compactCI();translateDOM($('#ciSheet'))};
      const t=s.tasks.find(x=>x.id===c.dataset.ci8Task);
      c.hidden=!!q&&!String(t?.name||'').toLowerCase().includes(q);if(!c.hidden)visible++;
    }
-   const empty=$('#ci8NoMatches');if(empty)empty.hidden=visible>0||!q;
+   for(const g of $('#ciBody').querySelectorAll('[data-ci8-group]'))g.hidden=!Array.from(g.querySelectorAll('[data-ci8-task]')).some(c=>!c.hidden);const empty=$('#ci8NoMatches');if(empty)empty.hidden=visible>0||!q;
  }
  function ciPaintCard8(t,{input=false}={}){
    const b=drafts.batch,c=document.getElementById('ci-'+t.id);if(!b||!c)return;let v=valueAt(t),active=ciHas8(v),val=c.querySelector('[data-ci8-value]');
@@ -258,7 +258,7 @@ renderCI=function(){compactCI();translateDOM($('#ciSheet'))};
  function ciSet8(t,v,input=false){
    let b=drafts.batch;if(!b||b.attempt||confirming)return;
    if(Array.isArray(v)){if(v.length)b.items[t.id]=v.slice(0,20);else delete b.items[t.id]}
-   else{v=Math.max(0,Math.min(100000,Number(v)||0));if(v)b.items[t.id]=Number(v.toFixed(3));else delete b.items[t.id]}
+   else{v=Math.max(0,Math.min(100000,Number(v)||0));v=Number(v.toFixed(3));if(v)b.items[t.id]=v;else delete b.items[t.id]}
    keepDraft();ciPaintCard8(t,{input});
  }
  renderCI=function(){
@@ -273,7 +273,7 @@ renderCI=function(){compactCI();translateDOM($('#ciSheet'))};
      ciRenderMeta8();translateDOM($('#ciSheet'));return;
    }
    const catalog=ciCatalog8(),habits=catalog.filter(t=>!isTarget(t)),targets=catalog.filter(isTarget);
-   const group=(title,list)=>list.length?'<div class="ci8-group"><span>'+esc(title)+'</span><small>'+list.length+'</small></div>'+list.map(t=>ciRow8(t,b)).join(''):'';
+   const group=(title,list)=>list.length?'<section data-ci8-group><div class="ci8-group"><span>'+esc(title)+'</span><small>'+list.length+'</small></div>'+list.map(t=>ciRow8(t,b)).join('')+'</section>':'';
    const search=!singleTask&&catalog.length>5?'<div class="ci8-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" id="ci8Search" placeholder="Find an activity" aria-label="Find an activity" value="'+esc(ciFilter)+'"></div>':'';
    const content=singleTask?catalog.map(t=>ciRow8(t,b)).join(''):group('Daily activities',habits)+group('Targets',targets);
    body.innerHTML=meta+search+'<div class="ci8-scroll ci-list">'+(catalog.length?content:'<div class="ci8-empty"><b>No activities to check in</b><small>Add a task or target in Plan.</small>'+btn('Open Plan','v8Plan','','primary')+'</div>')+'<div id="ci8NoMatches" class="ci8-empty" hidden>No matching activities.</div></div><div class="ci8-footer"><div class="ci8-footer-top"><span id="ci8FooterCount" class="ci8-footer-copy"></span>'+btn('Discard','ciDiscard','','ghost small ci8-discard')+'</div>'+btn(singleTask?'Confirm check-in':'Review & confirm',singleTask?'ciConfirm':'ciReview','','primary ci8-submit')+'</div>';
@@ -283,10 +283,12 @@ renderCI=function(){compactCI();translateDOM($('#ciSheet'))};
    ensureTypes();let b=getBatch(date);
    if(id&&pendingCount()&&Object.keys(b.items).some(x=>x!==id)){notify('Resume your existing batch first');id=''}
    singleTask=id||null;ciReview=!!b.attempt;ciFilter='';ciOpenId=id||b.focusTask||'';
-   if(b.date!==date&&pendingCount())notify('Resuming check-in for '+b.date);
    renderCI();let el=$('#ciSheet');if(!el.open){el.showModal();$('#ciClose')?.focus({preventScroll:true})}
+   if(b.date!==date&&pendingCount())notify('Resuming check-in for '+b.date);
    const list=$('#ciBody .ci8-scroll');if(list)list.scrollTop=0;
  };
+ const oldNotify8=notify;notify=function(msg){const sheet=$('#ciSheet');if(!sheet?.open)return oldNotify8(msg);let n=$('#ci8Notice');if(!n){n=document.createElement('div');n.id='ci8Notice';n.className='ci8-notice';n.setAttribute('role','status');sheet.append(n)}n.textContent=String(msg);n.hidden=false;clearTimeout(n._hide);n._hide=setTimeout(()=>n.hidden=true,3200)};
+ $('#ciSheet').addEventListener('close',()=>{let n=$('#ci8Notice');if(n)n.hidden=true});
  document.addEventListener('click',e=>{
    const el=e.target.closest('[data-act^="v8"]');if(!el||!el.closest('#ciSheet'))return;
    e.preventDefault();e.stopImmediatePropagation();const a=el.dataset.act,id=el.dataset.id,b=drafts.batch;if(!b||confirming||b.attempt)return;
