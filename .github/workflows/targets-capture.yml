@@ -1,0 +1,60 @@
+name: Capture Targets interface
+on:
+  push:
+    branches: ['preview/targets-capture-20261217']
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - name: Render production frontend with isolated fictional API
+        run: |
+          cat > /tmp/capture.py <<'PY'
+          import json, time, pathlib, threading, http.server
+          from playwright.sync_api import sync_playwright
+          root=pathlib.Path.cwd()/'app'
+          class Handler(http.server.SimpleHTTPRequestHandler):
+              def __init__(self,*a,**kw): super().__init__(*a,directory=str(root),**kw)
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',8765),Handler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          day=int((time.time()+19800)//86400)
+          def t(id,name,goal,unit,folder='',value=0,typ='amount',link=''):
+              return dict(id=id,name=name,target=goal,goal=goal,unit=unit,raw_unit=unit,type=typ,step=1,instances=[],repeat='target' if folder else 'daily',folder=folder,cumulative=value,target_link=link,icon='◇')
+          data=dict(ok=True,tasks=[t('study','Mock tests',1,'tests'),t('read','Reading',20,'pages'),t('a','Complete 30 mock tests',30,'tests','JEE',24,link='study'),t('b','Finish Organic Chemistry',1,'yes_no','JEE',0,'yesno'),t('c','Read 500 pages',500,'pages','Personal',320,link='read'),t('d','Complete revision notes',1,'yes_no','JEE',1,'yesno')],scheduled=[],logs=[],journals=[],day=day,offset=19800,language='en',timezone_label='IST (UTC+5:30)',challenges=[])
+          state=dict(tasks=[],logs=[],todos=[],journals=[],challenges=[],focus=dict(duration=25,start=0,elapsed=0),theme='dark')
+          with sync_playwright() as p:
+              browser=p.chromium.launch(args=['--no-sandbox'])
+              page=browser.new_page(viewport={'width':393,'height':852},device_scale_factor=3,is_mobile=True,has_touch=True)
+              page.on('pageerror',lambda e: print('PAGE ERROR',e))
+              page.route('https://telegram.org/**',lambda route: route.fulfill(status=200,content_type='application/javascript',body=''))
+              def fake_api(route):
+                  req=route.request.post_data_json or {}
+                  op=req.get('op')
+                  resp=data if op=='native_read' else dict(ok=True,rev=1,state=json.dumps(state)) if op=='read' else dict(ok=True,rev=2,plans={},rules={},done={},labels={},language='en')
+                  route.fulfill(status=200,content_type='application/json',body=json.dumps(resp))
+              page.route('http://127.0.0.1:8765/__fixture_api',fake_api)
+              boot='window.__arohaLaunch="plan";window.__arohaNative='+json.dumps(data)+';window.__arohaNativeMode=true;window.__arohaAuth={uid:"900000000",token:"fixture",endpoint:"/ __fixture_api".replace(" ","")};(async()=>{for(const f of ["core.js","workspace.js","practice.js"])await new Promise((ok,no)=>{const s=document.createElement("script");s.src=f;s.onload=ok;s.onerror=no;document.body.append(s)});document.querySelector("#arohaSplash")?.remove()})();'
+              page.route('**/entry.js?*',lambda route: route.fulfill(status=200,content_type='application/javascript',body=boot))
+              page.goto('http://127.0.0.1:8765/?view=plan',wait_until='networkidle')
+              page.wait_for_timeout(1200)
+              page.locator('[data-act="planTab3"][data-id="targets"]').click()
+              page.get_by_text('Complete 30 mock tests',exact=True).wait_for()
+              page.wait_for_timeout(500)
+              pathlib.Path('captures').mkdir(exist_ok=True)
+              page.screenshot(path='captures/aroha-targets.png')
+              page.locator('[data-act="labTargetFilter5"][data-id="done"]').click()
+              page.screenshot(path='captures/aroha-targets-completed.png')
+              browser.close()
+          PY
+          python /tmp/capture.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aroha-targets-screenshots
+          path: captures/
+          retention-days: 1
