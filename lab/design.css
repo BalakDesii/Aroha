@@ -133,3 +133,5 @@ body.midnight .d-hero{background:radial-gradient(ellipse at 95% 15%,#46587e 0%,#
 @media(max-width:350px){#ciSheet{padding-left:10px;padding-right:10px}.ci8-row{gap:7px;padding:9px 8px}.ci8-stepper{grid-template-columns:44px minmax(0,1fr) 44px;gap:5px}.ci8-step{width:44px;height:46px;min-height:46px}.ci8-controls{padding-left:8px;padding-right:8px}.ci8-copy small{font-size:10px}}
 @media(min-width:600px){#ciSheet{margin:auto;border-radius:25px;width:min(94vw,540px);height:min(82dvh,760px);padding:16px 19px 18px}}
 @media(max-height:460px){#ciSheet{height:94dvh;max-height:94dvh;padding-top:7px}#ciSheet:before{display:none}#ciSheet .ci-head{padding-bottom:0}#ciBody{gap:5px}}
+
+#ciSheet .ci8-notice{position:absolute;z-index:2;bottom:calc(90px + env(safe-area-inset-bottom));left:16px;right:16px;max-width:460px;margin:0 auto;background:var(--v8-action);color:var(--v8-action-ink);padding:11px 13px;border-radius:12px;box-shadow:0 6px 20px #0004;font-size:12px;font-weight:650;line-height:1.4;text-align:center;pointer-events:none}
