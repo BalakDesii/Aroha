@@ -199,21 +199,115 @@ renderCI=function(){compactCI();translateDOM($('#ciSheet'))};
    return originalRaw(op,extra)
  };
  const originalBatch=makeBatchState;makeBatchState=function(b,rows){let x=originalBatch(b,rows);for(let l of x.logs){if(String(l.id).startsWith(b.id+':')&&b.notes?.[l.task])l.note=b.notes[l.task]}return x};
- let ciOpenId='',ciFilter='',ciSearchActive=false; const beforeCI=renderCI;renderCI=function(){
-   let b=drafts.batch;if(!b)return;
-   withTasks(t=>!isTarget(t)||!targetDone(t)||Object.hasOwn(b.items,t.id),()=>beforeCI());
-   let body=$('#ciBody'),list=body.querySelector('.ci-list');if(list&&!ciReview){let header=document.createElement('div');header.className='lab-ci-search6';if(!singleTask){let inp=document.createElement('input');inp.type='search';inp.placeholder='Find an activity';inp.value=ciFilter;inp.setAttribute('aria-label','Find activity');header.append(inp);inp.oninput=()=>{ciFilter=inp.value;filterCI6()};}let hint=document.createElement('small');hint.textContent=singleTask?'Adjust the value below.':'Tap a task to expand its controls';header.append(hint);list.before(header);}
-   if(ciReview){let rr=rowsForBatch(),els=$('#ciBody .ci-review')?.children||[];rr.forEach(({t},i)=>{if(b.notes?.[t.id]&&els[i]){let p=document.createElement('small');p.className='lab-review-note';p.textContent=b.notes[t.id];els[i].append(p)}});return}
-   for(const card of $('#ciBody').querySelectorAll('.ci-card')){
-     let tid=card.id.slice(3),t=s.tasks.find(x=>x.id===tid);if(!t)continue;
-     if(isTarget(t)){let previous=card.querySelector('.a-ci-title small');if(previous)previous.textContent='Lifetime · '+fmt(targetTotal(t))+' / '+fmt(targetGoal(t))+' '+t.unit;let totals=card.querySelector('.a-ci-totals');if(totals){let n=Number(b.items[tid]||0);totals.innerHTML='<span>Total <b>'+fmt(targetTotal(t))+'</b></span><span>Adding <b>+'+fmt(n)+'</b></span><span>After <b>'+fmt(targetTotal(t)+n)+'/'+fmt(targetGoal(t))+'</b></span>'}}
-     let details=document.createElement('details');details.className='lab-note-box';details.open=!!b.notes?.[tid]||b.focusTask===tid;let sum=document.createElement('summary');sum.textContent='Add a private note';let input=document.createElement('textarea');input.maxLength=400;input.rows=2;input.placeholder='What did you work on? (optional)';input.value=b.notes?.[tid]||'';input.disabled=!!b.attempt;input.addEventListener('input',()=>{if(b.attempt)return;b.notes??={};b.notes[tid]=input.value;keepDraft()});details.append(sum,input);card.append(details);
-     let title=card.querySelector('.a-ci-title');if(title){title.tabIndex=0;title.setAttribute('role','button');title.setAttribute('aria-expanded',String(!!singleTask||ciOpenId===tid||b.focusTask===tid));let body=document.createElement('div');body.className='lab-ci-controls6';for(let node of [...card.children])if(node!==title)body.append(node);card.append(body);let arrow=document.createElement('span');arrow.className='lab-ci-chevron6';arrow.textContent='⌄';title.append(arrow);let expand=()=>{ciOpenId=ciOpenId===tid?'':tid;b.focusTask='';for(let c of list.querySelectorAll('.ci-card')){let open=!!singleTask||c.id==='ci-'+ciOpenId;c.classList.toggle('lab-ci-expanded6',open);c.querySelector('.a-ci-title')?.setAttribute('aria-expanded',String(open))}};title.onclick=expand;title.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();expand()}};card.classList.toggle('lab-ci-expanded6',!!singleTask||ciOpenId===tid||b.focusTask===tid)}
+
+ // Check-in V8: one renderer, one scroll area, in-place updates for fast taps.
+ // The core draft/confirmation pipeline remains the only persistence path.
+ let ciOpenId='',ciFilter='';
+ const ciHas8=v=>Array.isArray(v)?v.length>0:Number(v)>0;
+ const ciAmount8=t=>['amount','penalty'].includes(typeOf(t));
+ const ciPrev8=(t,b)=>isTarget(t)?targetTotal(t):total(t.id,b.date);
+ const ciGoal8=t=>isTarget(t)?targetGoal(t):taskGoal(t);
+ const ciUnit8=t=>String(t.unit||'');
+ const ciDay8=d=>{if(d===today())return 'Today';try{return new Date(d+'T12:00:00Z').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'})}catch{return d}};
+ function ciCatalog8(){
+   let b=drafts.batch;if(!b)return [];
+   return s.tasks.filter(t=>(!singleTask||t.id===singleTask)&&(!isTarget(t)||!targetDone(t)||Object.hasOwn(b.items,t.id)));
+ }
+ function ciLabel8(t,b){
+   if(isTarget(t))return typeOf(t)==='amount'?fmt(targetTotal(t))+' / '+fmt(targetGoal(t))+' '+ciUnit8(t):'Target · '+(targetDone(t)?'Completed':'Not yet completed');
+   if(ciAmount8(t)){let p=ciPrev8(t,b),g=ciGoal8(t);return fmt(p)+(g!==null&&g!==undefined?' / '+fmt(g):'')+' '+ciUnit8(t)+' today'}
+   let previous=prevValue(t,b.date);return previous==='—'?'Not logged for this date':previous;
+ }
+ function ciValue8(t,v){if(!ciHas8(v))return '';if(!Array.isArray(v))return selectedValue(t,v);
+   const counts={};for(const x of v)counts[x]=(counts[x]||0)+1;return Object.entries(counts).map(([x,n])=>(n>1?n+'× ':'')+x).join(' · ');
+ }
+ function ciRow8(t,b){
+   const v=valueAt(t),active=ciHas8(v),open=!!singleTask||ciOpenId===t.id,kind=taskKind(t),id=esc(t.id),typ=typeOf(t),arr=Array.isArray(v),prev=ciPrev8(t,b),goal=ciGoal8(t);
+   let opts=typ==='intensity'?['Light','Moderate','Intense']:typ==='boolean'?['Done','Not done']:['Yes','No'];
+   let controls=arr?'<div class="ci8-choice">'+opts.map(x=>btn(esc(x)+'<span data-ci8-count="'+esc(x)+'">'+(v.filter(k=>k===x).length||'')+'</span>','v8Choice',t.id+'|'+x,'ci8-choice-btn '+(v.includes(x)?'selected':''))).join('')+'</div><div class="ci8-selection"><span data-ci8-current>'+esc(ciValue8(t,v)||'Select a value')+'</span>'+btn('Undo','v8Undo',t.id,'ghost small ci8-undo')+'</div>':'<div class="ci8-stepper">'+btn('−','v8Minus',t.id,'ci8-step')+'<label class="ci8-number-wrap"><input data-v8-amount="'+id+'" aria-label="'+esc(t.name)+' amount" type="number" min="0" max="100000" step="any" inputmode="decimal" value="'+esc(v)+'"><small>'+esc(ciUnit8(t))+'</small></label>'+btn('+','v8Plus',t.id,'ci8-step ci8-plus')+'</div><div class="ci8-totals"><span><small>'+(isTarget(t)?'Total':'Before')+'</small><b>'+fmt(prev)+'</b></span><span><small>Adding</small><b data-ci8-add>+'+fmt(v)+'</b></span><span><small>After</small><b data-ci8-after>'+fmt(prev+Number(v||0))+(goal!==null&&goal!==undefined?' / '+fmt(goal):'')+'</b></span></div>';
+   const note=String(b.notes?.[t.id]||'');
+   return '<article id="ci-'+id+'" data-ci8-task="'+id+'" class="ci8-card'+(active?' ci8-selected':'')+(open?' ci8-open':'')+'"><button type="button" class="ci8-row" data-act="v8Expand" data-id="'+id+'" aria-expanded="'+open+'"><span class="d-taskicon d-kind-'+kind+'">'+visualIcon(kind)+'</span><span class="ci8-copy"><strong>'+esc(t.name)+'</strong><small>'+esc(ciLabel8(t,b))+'</small></span><span class="ci8-value" data-ci8-value '+(!active?'hidden':'')+'>'+esc(ciValue8(t,v))+'</span><span class="ci8-arrow" aria-hidden="true">⌄</span></button><div class="ci8-controls" '+(!open?'hidden':'')+'>'+controls+'<details class="ci8-note" '+((note||b.focusTask===t.id)?'open':'')+'><summary>Private note <small>optional</small></summary><textarea data-v8-note="'+id+'" maxlength="400" rows="2" placeholder="What did you work on?">'+esc(note)+'</textarea></details></div></article>';
+ }
+ function ciRenderMeta8(){
+   let b=drafts.batch;if(!b)return;let n=pendingCount(),count=$('#ci8Count'),footer=$('#ci8FooterCount'),review=$('#ciBody [data-act="ciReview"]'),confirm=$('#ciBody [data-act="ciConfirm"]');
+   if(count)count.textContent=n+' selected';
+   if(footer)footer.textContent=n?n+' '+(n===1?'activity':'activities')+' · Draft saved':'Choose an activity to begin';
+   if(review)review.disabled=!n||confirming;
+   if(confirm)confirm.disabled=(!n&&!b.attempt)||confirming;
+ }
+ function ciFilter8(){
+   let q=ciFilter.trim().toLowerCase(),visible=0;
+   for(const c of $('#ciBody').querySelectorAll('[data-ci8-task]')){
+     const t=s.tasks.find(x=>x.id===c.dataset.ci8Task);
+     c.hidden=!!q&&!String(t?.name||'').toLowerCase().includes(q);if(!c.hidden)visible++;
    }
-   filterCI6();
+   const empty=$('#ci8NoMatches');if(empty)empty.hidden=visible>0||!q;
+ }
+ function ciPaintCard8(t,{input=false}={}){
+   const b=drafts.batch,c=document.getElementById('ci-'+t.id);if(!b||!c)return;let v=valueAt(t),active=ciHas8(v),val=c.querySelector('[data-ci8-value]');
+   c.classList.toggle('ci8-selected',active);if(val){val.hidden=!active;val.textContent=ciValue8(t,v)}
+   const add=c.querySelector('[data-ci8-add]'),after=c.querySelector('[data-ci8-after]'),num=c.querySelector('[data-v8-amount]'),cur=c.querySelector('[data-ci8-current]');
+   if(num&&!input)num.value=String(v);
+   if(add)add.textContent='+'+fmt(v);
+   if(after){let g=ciGoal8(t);after.textContent=fmt(ciPrev8(t,b)+Number(v||0))+(g!==null&&g!==undefined?' / '+fmt(g):'')}
+   if(cur)cur.textContent=ciValue8(t,v)||'Select a value';
+   if(Array.isArray(v))for(const choice of c.querySelectorAll('.ci8-choice-btn')){let mark=choice.querySelector('[data-ci8-count]'),n=v.filter(x=>x===mark.dataset.ci8Count).length;mark.textContent=n||'';choice.classList.toggle('selected',n>0);choice.setAttribute('aria-pressed',String(n>0))}
+   const undo=c.querySelector('[data-act="v8Undo"]');if(undo)undo.disabled=!active;
+   ciRenderMeta8();
+ }
+ function ciSet8(t,v,input=false){
+   let b=drafts.batch;if(!b||b.attempt||confirming)return;
+   if(Array.isArray(v)){if(v.length)b.items[t.id]=v.slice(0,20);else delete b.items[t.id]}
+   else{v=Math.max(0,Math.min(100000,Number(v)||0));if(v)b.items[t.id]=Number(v.toFixed(3));else delete b.items[t.id]}
+   keepDraft();ciPaintCard8(t,{input});
+ }
+ renderCI=function(){
+   let b=drafts.batch;if(!b)return;const body=$('#ciBody'),scroll=body.querySelector('.ci8-scroll')?.scrollTop||0,n=pendingCount(),rows=rowsForBatch();
+   const review=ciReview||!!b.attempt;
+   $('#ciTitle').textContent=review?'Review check-in':singleTask?(s.tasks.find(t=>t.id===singleTask)?.name||'Check in'):'Quick check-in';
+   $('#ciSheet').classList.toggle('ci8-reviewing',review);
+   const meta='<div class="ci8-meta"><span>'+esc(ciDay8(b.date))+'</span><span id="ci8Count">'+n+' selected</span></div>';
+   if(review){
+     body.innerHTML=meta+'<div class="ci8-scroll ci8-review-list">'+(rows.length?rows.map(({t,v})=>'<article class="ci8-review-row"><span class="d-taskicon d-kind-'+taskKind(t)+'">'+visualIcon(taskKind(t))+'</span><div><strong>'+esc(t.name)+'</strong>'+(b.notes?.[t.id]?'<small class="ci8-review-note">'+esc(b.notes[t.id])+'</small>':'')+'</div><b>'+esc(ciValue8(t,v))+'</b></article>').join(''):'<div class="ci8-empty">No activities selected.</div>')+'<small class="ci8-review-hint">Only confirmed changes count. Notes remain private.</small></div><div class="ci8-footer"><span class="ci8-footer-copy">'+(b.attempt?'Confirmation pending · retry safely':'Ready to save '+n+' '+(n===1?'activity':'activities'))+'</span>'+btn(confirming?'Saving…':b.attempt?'Retry confirmation':'Confirm check-in','ciConfirm','','primary ci8-submit')+(!b.attempt?btn('Back to selection','ciBack','','ghost ci8-secondary'):'')+'</div>';
+     if(confirming)body.querySelectorAll('button').forEach(x=>x.disabled=true);
+     ciRenderMeta8();translateDOM($('#ciSheet'));return;
+   }
+   const catalog=ciCatalog8(),habits=catalog.filter(t=>!isTarget(t)),targets=catalog.filter(isTarget);
+   const group=(title,list)=>list.length?'<div class="ci8-group"><span>'+esc(title)+'</span><small>'+list.length+'</small></div>'+list.map(t=>ciRow8(t,b)).join(''):'';
+   const search=!singleTask&&catalog.length>5?'<div class="ci8-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" id="ci8Search" placeholder="Find an activity" aria-label="Find an activity" value="'+esc(ciFilter)+'"></div>':'';
+   const content=singleTask?catalog.map(t=>ciRow8(t,b)).join(''):group('Daily activities',habits)+group('Targets',targets);
+   body.innerHTML=meta+search+'<div class="ci8-scroll ci-list">'+(catalog.length?content:'<div class="ci8-empty"><b>No activities to check in</b><small>Add a task or target in Plan.</small>'+btn('Open Plan','v8Plan','','primary')+'</div>')+'<div id="ci8NoMatches" class="ci8-empty" hidden>No matching activities.</div></div><div class="ci8-footer"><div class="ci8-footer-top"><span id="ci8FooterCount" class="ci8-footer-copy"></span>'+btn('Discard','ciDiscard','','ghost small ci8-discard')+'</div>'+btn(singleTask?'Confirm check-in':'Review & confirm',singleTask?'ciConfirm':'ciReview','','primary ci8-submit')+'</div>';
+   ciRenderMeta8();ciFilter8();const list=body.querySelector('.ci8-scroll');if(list)list.scrollTop=scroll;translateDOM($('#ciSheet'));
  };
- function filterCI6(){let q=ciFilter.trim().toLowerCase();for(let c of $('#ciBody').querySelectorAll('.ci-card')){let t=s.tasks.find(x=>x.id===c.id.slice(3));c.hidden=!!q&&!String(t?.name||'').toLowerCase().includes(q)}}
- const oldOpenCI6=openCI;openCI=function(date=today(),id=''){if(!$('#ciSheet').open){ciFilter='';ciOpenId=id||''}return oldOpenCI6(date,id)};
+ openCI=function(date=today(),id=''){
+   ensureTypes();let b=getBatch(date);
+   if(id&&pendingCount()&&Object.keys(b.items).some(x=>x!==id)){notify('Resume your existing batch first');id=''}
+   singleTask=id||null;ciReview=!!b.attempt;ciFilter='';ciOpenId=id||b.focusTask||'';
+   if(b.date!==date&&pendingCount())notify('Resuming check-in for '+b.date);
+   renderCI();let el=$('#ciSheet');if(!el.open){el.showModal();$('#ciClose')?.focus({preventScroll:true})}
+   const list=$('#ciBody .ci8-scroll');if(list)list.scrollTop=0;
+ };
+ document.addEventListener('click',e=>{
+   const el=e.target.closest('[data-act^="v8"]');if(!el||!el.closest('#ciSheet'))return;
+   e.preventDefault();e.stopImmediatePropagation();const a=el.dataset.act,id=el.dataset.id,b=drafts.batch;if(!b||confirming||b.attempt)return;
+   if(a==='v8Plan'){closeCI();tab='plan';planTab='tasks';render();return}
+   if(a==='v8Expand'){
+     if(singleTask)return;ciOpenId=ciOpenId===id?'':id;
+     for(const c of $('#ciBody').querySelectorAll('[data-ci8-task]')){const open=c.dataset.ci8Task===ciOpenId;c.classList.toggle('ci8-open',open);c.querySelector('.ci8-row').setAttribute('aria-expanded',String(open));c.querySelector('.ci8-controls').hidden=!open}
+     return;
+   }
+   if(a==='v8Choice'){const [tid,v]=id.split('|'),t=s.tasks.find(x=>x.id===tid);if(t){let arr=valueAt(t);if(arr.length>=20){notify('Maximum 20 selections per activity');return}ciSet8(t,[...arr,v])}return}
+   let t=s.tasks.find(x=>x.id===id);if(!t)return;let v=valueAt(t);
+   if(a==='v8Plus'||a==='v8Minus')ciSet8(t,Number(v)+(a==='v8Plus'?1:-1)*stepOf(t));
+   if(a==='v8Undo'&&Array.isArray(v))ciSet8(t,v.slice(0,-1));
+ },true);
+ $('#ciBody').addEventListener('input',e=>{
+   const input=e.target,b=drafts.batch;if(!b||b.attempt||confirming)return;
+   if(input.id==='ci8Search'){ciFilter=input.value;ciFilter8();return}
+   if(input.dataset.v8Note){b.notes??={};b.notes[input.dataset.v8Note]=input.value.slice(0,400);keepDraft();return}
+   if(input.dataset.v8Amount){let t=s.tasks.find(x=>x.id===input.dataset.v8Amount),v=Number(input.value);if(t&&Number.isFinite(v)&&v>=0&&v<=100000)ciSet8(t,v,true)}
+ });
+ $('#ciBody').addEventListener('change',e=>{const id=e.target.dataset.v8Amount,t=s.tasks.find(x=>x.id===id);if(t)e.target.value=String(valueAt(t))});
  const oldNativeLog=nativeLogDialog;nativeLogDialog=function(l){oldNativeLog(l);if(l&&$('#dialog').open){let area=$('#fields');if(!area.querySelector('[name="labNote5"]')){let label=document.createElement('label');label.textContent='Private activity note';let input=document.createElement('textarea');input.name='labNote5';input.maxLength=400;input.value=l.note||'';label.append(input);area.append(label)}}};
  const oldHistory=historyView;historyView=function(){let html=oldHistory(),holder=document.createElement('div');holder.innerHTML=html;for(let row of holder.querySelectorAll('.a-history-row')){let id=row.querySelector('[data-act="editLog"]')?.dataset.id,l=s.logs.find(x=>x.id===id);if(l?.note){let p=document.createElement('p');p.className='lab-history-note';p.textContent=l.note;row.firstElementChild.append(p)}}return holder.innerHTML};
  // A journal library with full text search, month filter and dated, expandable entries.
@@ -266,7 +360,7 @@ renderCI=function(){compactCI();translateDOM($('#ciSheet'))};
  document.addEventListener('change',e=>{if(e.target.id==='labFolder5'){folderFilter=e.target.value;render()}if(e.target.id==='labJournalMonth5'){journalMonth=e.target.value;render()}});
  const style=document.createElement('style');style.textContent=String.raw`
  .lab-timer-chip{display:flex;align-items:center;gap:6px;flex:none;background:var(--soft);color:var(--accent);font-variant-numeric:tabular-nums;font-size:12px;padding:8px 10px;border-radius:20px;white-space:nowrap}.lab-timer-chip[hidden]{display:none}.lab-timer-dot{height:8px;width:8px;border-radius:50%;background:currentColor;opacity:.6}.lab-timer-dot.running{opacity:1;box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 15%,transparent);animation:labPulse 2s ease-in-out infinite}@keyframes labPulse{50%{box-shadow:0 0 0 6px transparent}}.top:has(.lab-timer-chip:not([hidden])) #status{max-width:80px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.nav button[data-id="today"]{position:relative}.nav button[data-id="today"] svg{box-sizing:content-box;padding:6px;border-radius:14px;background:var(--soft);margin-top:-7px}.nav button[data-id="today"].active svg{background:var(--accent);color:var(--on)}button.d-sun{background:transparent;border:0;cursor:pointer;padding:0;pointer-events:auto}.lab-target-shortcut{display:flex;text-align:left;align-items:center;gap:13px;width:100%;padding:15px;border:1px solid var(--line);background:var(--panel);border-radius:18px}.lab-target-shortcut>span:nth-child(2){flex:1;display:grid;gap:4px}.lab-target-icon{display:grid;place-items:center;flex:none;width:37px;height:37px;background:var(--soft);color:var(--accent);font-size:21px;border-radius:12px}.lab-target-hero,.lab-journal-hero{background:linear-gradient(135deg,var(--panel),var(--soft));border:1px solid var(--line);border-radius:22px;padding:20px;display:grid;gap:10px}.lab-target-hero{display:flex;align-items:center;justify-content:space-between;gap:12px}.lab-target-hero h2{font-size:24px;margin:4px 0}.lab-target-card{display:grid;gap:12px;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:18px}.lab-target-card .row:first-child{justify-content:flex-start}.lab-target-title{flex:1;min-width:0;overflow-wrap:anywhere}.lab-target-value{font-variant-numeric:tabular-nums}.lab-target-value span b{font-size:25px;font-weight:700;letter-spacing:-.8px}.lab-target-value>b{color:var(--accent);font-size:15px}.lab-folder-title{display:flex;gap:9px;align-items:center;padding:8px 3px}.lab-folder-title>small{margin-left:auto}.lab-folder-title>span{color:var(--accent);font-size:20px}.lab-note-box{font-size:12px;color:var(--sub);padding-top:4px}.lab-note-box summary{cursor:pointer;padding:7px 0;color:var(--accent)}.lab-note-box textarea{min-height:58px;font-size:13px;padding:10px}.lab-history-note,.lab-review-note{white-space:pre-wrap;overflow-wrap:anywhere;display:block;font-size:12px;color:var(--sub);border-left:2px solid var(--accent);padding-left:8px;margin-top:5px}.a-ci-review .row:has(.lab-review-note){flex-wrap:wrap}.lab-review-note{width:100%;margin-bottom:6px}.lab-journal-hero p{color:var(--sub);font-size:13px}.lab-journal-hero button{justify-self:start;margin-top:6px}.lab-journal-entry{display:flex;align-items:flex-start;gap:12px;padding:16px 12px;background:var(--panel);border:1px solid var(--line);border-radius:18px}.lab-journal-date{flex:none;display:grid;justify-items:center;min-width:38px;background:var(--soft);padding:9px 5px;border-radius:10px}.lab-journal-date b{font-size:21px;line-height:1}.lab-journal-date small{font-size:10px;text-transform:uppercase}.lab-journal-body{flex:1;min-width:0;display:grid;gap:4px}.lab-journal-body h3{overflow-wrap:anywhere}.lab-journal-body details{font-size:13px;color:var(--sub);overflow-wrap:anywhere}.lab-journal-body details p{color:var(--text);white-space:pre-wrap;margin-top:8px}.lab-journal-search{display:flex;gap:8px}.lab-journal-search input{min-width:0}.lab-journal-search button{flex:none}.lab-targets .subnav{overflow-x:auto}.lab-targets .subnav button{white-space:nowrap;font-size:11px}@media(prefers-reduced-motion:reduce){.lab-timer-dot.running{animation:none}}
-`;style.textContent+="#ciSheet{width:min(100vw,560px);max-width:100vw;height:min(88dvh,760px);max-height:88dvh;margin:auto auto 0;padding:16px 14px max(12px,env(safe-area-inset-bottom));border-radius:24px 24px 0 0;overflow:hidden;overscroll-behavior:contain}#ciSheet[open]{display:flex;flex-direction:column}#ciSheet>.stack{display:flex;flex:1;min-height:0;flex-direction:column;gap:8px}#ciBody{display:flex;flex:1;min-height:0;flex-direction:column;gap:8px;overflow:hidden}#ciBody .ci-list{flex:1;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;padding:0 2px 12px}#ciBody .ci-footer{flex-shrink:0;position:static;padding:8px 0 0;gap:5px}#ciBody .ci-footer .primary{min-height:48px}#ciBody .ci-review{flex:1;overflow:auto;min-height:0;overscroll-behavior:contain}#ciBody .lab-ci-search6{display:grid;gap:5px;flex-shrink:0}#ciBody .lab-ci-search6 input{height:40px;font-size:16px;padding:8px 11px}#ciBody .lab-ci-search6 small{font-size:11px;padding-left:3px}#ciBody .a-ci-card{padding:0;margin-bottom:7px;border:1px solid var(--line);border-radius:15px;background:var(--panel);gap:0;overflow:hidden}#ciBody .a-ci-card[hidden]{display:none}#ciBody .a-ci-title{min-height:57px;padding:9px 10px;cursor:pointer;touch-action:pan-y}#ciBody .a-ci-title .ci-added{max-width:30%}#ciBody .lab-ci-chevron6{font-size:17px;color:var(--sub);padding-left:3px}#ciBody .lab-ci-controls6{display:none;padding:3px 11px 12px;gap:10px}#ciBody .lab-ci-expanded6 .lab-ci-controls6{display:grid}#ciBody .lab-ci-expanded6 .lab-ci-chevron6{transform:rotate(180deg)}#ciBody .lab-ci-expanded6{border-color:var(--accent)}#ciBody .a-ci-amount button,#ciBody .a-ci-choice button{min-height:48px;touch-action:manipulation}#ciBody .ci-number{min-height:48px;font-size:21px}#ciBody .a-ci-amount{grid-template-columns:48px minmax(60px,1fr) 48px auto}#ciBody .lab-note-box textarea{font-size:16px;min-height:62px}#labTargetAmount6[hidden]{display:none!important}@media(min-width:600px){#ciSheet{margin:auto;border-radius:24px;height:min(83dvh,760px)}}";style.textContent+=' .lab-folder-grid7{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:9px}.lab-folder-card7{display:grid;gap:10px;text-align:left;padding:14px;background:var(--panel);border:1px solid var(--line);border-radius:16px;min-width:0}.lab-folder-card7.selected{border-color:var(--accent)}.lab-folder-card7 .row{align-items:flex-start;gap:6px}.lab-folder-name7{font-weight:650;overflow-wrap:anywhere;min-width:0}.lab-folder-card7 b{color:var(--accent);flex:none}.lab-folder-card7 .progress{height:5px}.lab-folder-card7 small{font-size:11px}';document.head.append(style);
+`;style.textContent+="#labTargetAmount6[hidden]{display:none!important}";style.textContent+=' .lab-folder-grid7{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:9px}.lab-folder-card7{display:grid;gap:10px;text-align:left;padding:14px;background:var(--panel);border:1px solid var(--line);border-radius:16px;min-width:0}.lab-folder-card7.selected{border-color:var(--accent)}.lab-folder-card7 .row{align-items:flex-start;gap:6px}.lab-folder-name7{font-weight:650;overflow-wrap:anywhere;min-width:0}.lab-folder-card7 b{color:var(--accent);flex:none}.lab-folder-card7 .progress{height:5px}.lab-folder-card7 small{font-size:11px}';document.head.append(style);
  setInterval(timerBadge,1000);
  if(window.__arohaLaunch==='focus'){practiceTab='focus';tab='focus'}
 }
