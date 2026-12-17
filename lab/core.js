@@ -4,6 +4,11 @@ const tg=window.Telegram?.WebApp;try{tg?.ready();tg?.expand()}catch{}
 const $=q=>document.querySelector(q),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),uid=()=>crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
 const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');const today=()=>nativeMode?new Date(Date.now()+nativeInfo.offset*1000).toISOString().slice(0,10):iso(new Date());function back(n){if(nativeMode)return new Date(Date.now()+nativeInfo.offset*1000-n*86400000).toISOString().slice(0,10);let d=new Date();d.setDate(d.getDate()-n);return iso(d)}
 let auth=window.__arohaAuth||null,nativeMode=!!window.__arohaNativeMode,nativeInfo=window.__arohaNative||null;
+// A confirmed factory reset invalidates all cached drafts and UI snapshots for this account.
+if(auth&&nativeInfo){
+ const base='aroha-production-lab-v1:'+auth.uid,epoch=String(nativeInfo.reset_epoch||''),marker=base+':reset-epoch';
+ try{if(epoch&&localStorage.getItem(marker)!==epoch){for(let i=localStorage.length-1;i>=0;i--){let k=localStorage.key(i);if(k===base||k?.startsWith(base+':'))localStorage.removeItem(k)}localStorage.setItem(marker,epoch)}}catch{}
+}
 const key='aroha-production-lab-v1:'+ (auth?.uid||'guest')+(nativeMode?':native':'');
 const fresh=()=>({tasks:[{id:'study',name:'Study / Work',target:6,unit:'h',icon:'◷'},{id:'water',name:'Water',target:3,unit:'L',icon:'◇'},{id:'move',name:'Movement',target:30,unit:'min',icon:'↗'},{id:'read',name:'Reading',target:20,unit:'pages',icon:'▤'}],logs:[{id:'s1',task:'study',amount:2.5,date:today()},{id:'s2',task:'water',amount:1,date:today()},{id:'s3',task:'read',amount:15,date:back(1)},{id:'s4',task:'study',amount:4,date:back(2)}],todos:[{id:'td1',text:'Plan tomorrow',done:false,date:today()},{id:'td2',text:'Review notes',done:true,date:today()}],journals:[],challenges:[{id:'ch1',name:'Winter Arc · demo',duration:90,start:today(),active:true}],focus:{duration:25,start:0,elapsed:0},theme:'dark'});
 const valid=v=>v&&['tasks','logs','todos','journals','challenges'].every(k=>Array.isArray(v[k]))&&v.focus&&typeof v.theme==='string';
