@@ -245,7 +245,7 @@ document.addEventListener('click',e=>{let el=e.target.closest('[data-hist-act]')
  const oldFocusView=focusView;
  focusView=function(){
    let h=withTasks(t=>!isTarget(t)||!targetDone(t),()=>oldFocusView());
-   if(practiceTab==='home')h=h.replace('</div></section>',quickTile('journal',tr('Journal'),'Private reflections','journalTab3','')+'</div></section>');
+   // Production Practice already includes Journal; retain its single entry.
    return h;
  };
  // Central Home; retain all five original destinations.
@@ -317,7 +317,7 @@ document.addEventListener('click',e=>{let el=e.target.closest('[data-hist-act]')
    let opts=typ==='intensity'?['Light','Moderate','Intense']:typ==='boolean'?['Done','Not done']:['Yes','No'];
    let controls=arr?'<div class="ci8-choice">'+opts.map(x=>btn(esc(x)+'<span data-ci8-count="'+esc(x)+'">'+(v.filter(k=>k===x).length||'')+'</span>','v8Choice',t.id+'|'+x,'ci8-choice-btn '+(v.includes(x)?'selected':''))).join('')+'</div><div class="ci8-selection"><span data-ci8-current>'+esc(ciValue8(t,v)||'Select a value')+'</span>'+btn('Undo','v8Undo',t.id,'ghost small ci8-undo')+'</div>':'<div class="ci8-stepper">'+btn('−','v8Minus',t.id,'ci8-step')+'<label class="ci8-number-wrap"><input data-v8-amount="'+id+'" aria-label="'+esc(t.name)+' amount" type="number" min="0" max="100000" step="any" inputmode="decimal" value="'+esc(v)+'"><small>'+esc(ciUnit8(t))+'</small></label>'+btn('+','v8Plus',t.id,'ci8-step ci8-plus')+'</div><div class="ci8-totals"><span><small>'+(isTarget(t)?'Total':'Before')+'</small><b>'+fmt(prev)+'</b></span><span><small>Adding</small><b data-ci8-add>+'+fmt(v)+'</b></span><span><small>After</small><b data-ci8-after>'+fmt(prev+Number(v||0))+(goal!==null&&goal!==undefined?' / '+fmt(goal):'')+'</b></span></div>';
    const note=String(b.notes?.[t.id]||'');
-   return '<article id="ci-'+id+'" data-ci8-task="'+id+'" class="ci8-card'+(active?' ci8-selected':'')+(open?' ci8-open':'')+'"><button type="button" class="ci8-row" data-act="v8Expand" data-id="'+id+'" aria-expanded="'+open+'"><span class="d-taskicon d-kind-'+kind+'">'+visualIcon(kind)+'</span><span class="ci8-copy"><strong>'+esc(t.name)+'</strong><small>'+esc(ciLabel8(t,b))+'</small></span><span class="ci8-value" data-ci8-value '+(!active?'hidden':'')+'>'+esc(ciValue8(t,v))+'</span><span class="ci8-arrow" aria-hidden="true">⌄</span></button><div class="ci8-controls" '+(!open?'hidden':'')+'>'+controls+'<details class="ci8-note" '+((note||b.focusTask===t.id)?'open':'')+'><summary>Private note <small>optional</small></summary><textarea data-v8-note="'+id+'" maxlength="400" rows="2" placeholder="What did you work on?">'+esc(note)+'</textarea></details></div></article>';
+   return '<article id="ci-'+id+'" data-ci8-task="'+id+'" class="ci8-card'+(active?' ci8-selected':'')+(open?' ci8-open':'')+'"><button type="button" class="ci8-row" data-act="v8Expand" data-id="'+id+'" aria-expanded="'+open+'"><span class="d-taskicon d-kind-'+kind+'">'+visualIcon(kind)+'</span><span class="ci8-copy"><strong>'+esc(t.name)+'</strong><small>'+esc(ciLabel8(t,b))+'</small>'+(t.link_task?'<small>Also logs '+esc(s.tasks.find(x=>x.id===t.link_task)?.name||'linked task')+'</small>':'')+'</span><span class="ci8-value" data-ci8-value '+(!active?'hidden':'')+'>'+esc(ciValue8(t,v))+'</span><span class="ci8-arrow" aria-hidden="true">⌄</span></button><div class="ci8-controls" '+(!open?'hidden':'')+'>'+controls+'<details class="ci8-note" '+((note||b.focusTask===t.id)?'open':'')+'><summary>Private note <small>optional</small></summary><textarea data-v8-note="'+id+'" maxlength="400" rows="2" placeholder="What did you work on?">'+esc(note)+'</textarea></details></div></article>';
  }
  function ciRenderMeta8(){
    let b=drafts.batch;if(!b)return;let n=pendingCount(),count=$('#ci8Count'),footer=$('#ci8FooterCount'),review=$('#ciBody [data-act="ciReview"]'),confirm=$('#ciBody [data-act="ciConfirm"]');
@@ -359,7 +359,7 @@ document.addEventListener('click',e=>{let el=e.target.closest('[data-hist-act]')
    $('#ciSheet').classList.toggle('ci8-reviewing',review);
    const meta='<div class="ci8-meta"><span>'+esc(ciDay8(b.date))+'</span><span id="ci8Count">'+n+' selected</span></div>';
    if(review){
-     body.innerHTML=meta+'<div class="ci8-scroll ci8-review-list">'+(rows.length?rows.map(({t,v})=>'<article class="ci8-review-row"><span class="d-taskicon d-kind-'+taskKind(t)+'">'+visualIcon(taskKind(t))+'</span><div><strong>'+esc(t.name)+'</strong>'+(b.notes?.[t.id]?'<small class="ci8-review-note">'+esc(b.notes[t.id])+'</small>':'')+'</div><b>'+esc(ciValue8(t,v))+'</b></article>').join(''):'<div class="ci8-empty">No activities selected.</div>')+'<small class="ci8-review-hint">Only confirmed changes count. Notes remain private.</small></div><div class="ci8-footer"><span class="ci8-footer-copy">'+(b.attempt?'Confirmation pending · retry safely':'Ready to save '+n+' '+(n===1?'activity':'activities'))+'</span>'+btn(confirming?'Saving…':b.attempt?'Retry confirmation':'Confirm check-in','ciConfirm','','primary ci8-submit')+(!b.attempt?btn('Back to selection','ciBack','','ghost ci8-secondary'):'')+'</div>';
+     body.innerHTML=meta+'<div class="ci8-scroll ci8-review-list">'+(rows.length?rows.map(({t,v})=>'<article class="ci8-review-row"><span class="d-taskicon d-kind-'+taskKind(t)+'">'+visualIcon(taskKind(t))+'</span><div><strong>'+esc(t.name)+'</strong>'+(b.notes?.[t.id]?'<small class="ci8-review-note">'+esc(b.notes[t.id])+'</small>':'')+'</div><b>'+esc(ciValue8(t,v))+'</b></article>').join('')+rows.filter(({t,v})=>t.link_task&&!Array.isArray(v)&&s.tasks.some(x=>x.id===t.link_task)).map(({t,v})=>{let parent=s.tasks.find(x=>x.id===t.link_task);return '<article class="ci8-review-row"><span class="d-taskicon">↗</span><div><strong>'+esc(parent.name)+'</strong><small class="ci8-review-note">Automatically via '+esc(t.name)+'</small></div><b>+'+fmt(v)+' '+esc(parent.unit)+'</b></article>'}).join(''):'<div class="ci8-empty">No activities selected.</div>')+'<small class="ci8-review-hint">Only confirmed changes count. Notes remain private.</small></div><div class="ci8-footer"><span class="ci8-footer-copy">'+(b.attempt?'Confirmation pending · retry safely':'Ready to save '+n+' '+(n===1?'activity':'activities'))+'</span>'+btn(confirming?'Saving…':b.attempt?'Retry confirmation':'Confirm check-in','ciConfirm','','primary ci8-submit')+(!b.attempt?btn('Back to selection','ciBack','','ghost ci8-secondary'):'')+'</div>';
      if(confirming)body.querySelectorAll('button').forEach(x=>x.disabled=true);
      ciRenderMeta8();translateDOM($('#ciSheet'));return;
    }
@@ -412,17 +412,17 @@ document.addEventListener('click',e=>{let el=e.target.closest('[data-hist-act]')
  function timerBadge(){
    let el=$('#labTimer5');if(!el){el=document.createElement('button');el.id='labTimer5';el.type='button';el.className='lab-timer-chip';el.dataset.act='labTimer5';el.setAttribute('aria-label','Open active focus timer');$('#status').before(el)}
    let f=s.focus,visible=!!(f.start||f.elapsed);el.hidden=!visible;if(!visible)return;
-   el.innerHTML='<span class="lab-timer-dot '+(f.start?'running':'')+'"></span><span>'+esc(clock())+'</span>';el.title=f.start?'Focus running':'Focus paused · return to finish';
+   let display=f.mode==='stopwatch'?String(Math.floor(elapsed()/60)).padStart(2,'0')+':'+String(elapsed()%60).padStart(2,'0'):clock();el.innerHTML='<span class="lab-timer-dot '+(f.start?'running':'')+'"></span><span>'+esc(display)+'</span>';el.title=f.start?'Focus running':'Focus paused · return to finish';
  }
  function toggleTimer(){
    if(s.focus.start){s.focus.elapsed=elapsed();s.focus.start=0;change();return}
-   if(elapsed()>=s.focus.duration*60){notify('Finish or reset this session first');return}
+   if(s.focus.mode!=='stopwatch'&&elapsed()>=s.focus.duration*60){notify('Finish or reset this session first');return}
    const first=!s.focus.sessionId||!s.focus.elapsed;if(first)s.focus.sessionId=uid();
    s.focus.start=Date.now();let sid=s.focus.sessionId,started=Math.floor(s.focus.start/1000);change();
    if(first&&auth&&nativeMode)rawApi('focus_started',{id:sid,started}).catch(()=>{});
  }
  function finishTimer(){
-   let sec=Math.min(elapsed(),s.focus.duration*60);if(!sec){notify('Start a session first');return}
+   let sec=s.focus.mode==='stopwatch'?elapsed():Math.min(elapsed(),s.focus.duration*60);if(!sec){notify('Start a session first');return}
    let t=s.tasks.find(x=>x.id===s.focus.link),factor=timeFactor(t);
    if(!t||!factor||typeOf(t)!=='amount'){s.practiceFocus=(s.practiceFocus||0)+sec;s.focus.start=0;s.focus.elapsed=0;delete s.focus.sessionId;change();notify('Session finished · no linked activity');return}
    if(drafts.batch?.attempt||pendingCount()){notify('Finish your pending check-in first');return}
